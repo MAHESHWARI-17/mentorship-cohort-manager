@@ -1,3 +1,4 @@
+import { SearchableSelect } from './../../components/SearchableSelect';
 import React, { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -341,7 +342,7 @@ export function AdminDashboard() {
         <div className="border-b border-slate-200 py-3 bg-slate-50 px-3 flex flex-wrap gap-4 items-end">
           <div>
             <label className="block text-[10px] font-semibold text-slate-500 uppercase tracking-wider mb-1">Cohort</label>
-            <select
+            <SearchableSelect
               value={selectedCohort || ''}
               onChange={(e) => { setSelectedCohort(e.target.value || null); }}
               className="px-2 py-1.5 border border-slate-300 rounded text-xs text-slate-800 focus:outline-none focus:border-emerald-500"
@@ -350,11 +351,11 @@ export function AdminDashboard() {
               {allCohorts?.map((cohort) => (
                 <option key={cohort.id} value={cohort.id}>{cohort.name}</option>
               ))}
-            </select>
+            </SearchableSelect>
           </div>
           <div>
             <label className="block text-[10px] font-semibold text-slate-500 uppercase tracking-wider mb-1">Period</label>
-            <select
+            <SearchableSelect
               value={period}
               onChange={(e) => setPeriod(e.target.value)}
               className="px-2 py-1.5 border border-slate-300 rounded text-xs text-slate-800 focus:outline-none focus:border-emerald-500"
@@ -362,7 +363,7 @@ export function AdminDashboard() {
               <option value="week">Last 7 Days</option>
               <option value="month">Last 30 Days</option>
               <option value="quarter">Last 90 Days</option>
-            </select>
+            </SearchableSelect>
           </div>
           <div>
             <label className="block text-[10px] font-semibold text-slate-500 uppercase tracking-wider mb-1">From</label>
@@ -709,7 +710,7 @@ export function AdminDashboard() {
             {/* Report Type */}
             <div>
               <label className="block text-xs font-semibold text-slate-700 mb-1 uppercase tracking-wider">Report Type</label>
-              <select
+              <SearchableSelect
                 value={exportType}
                 onChange={(e) => setExportType(e.target.value)}
                 className="w-full px-3 py-2 border border-slate-300 rounded text-sm text-slate-800 focus:outline-none focus:border-emerald-500"
@@ -719,7 +720,7 @@ export function AdminDashboard() {
                 <option value="cohorts">Cohort Performance</option>
                 <option value="attendance">Attendance Data</option>
                 <option value="batches">Batch Completion</option>
-              </select>
+              </SearchableSelect>
             </div>
 
             {/* Export Format */}

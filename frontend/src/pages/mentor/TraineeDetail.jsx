@@ -1,3 +1,4 @@
+import { SearchableSelect } from './../../components/SearchableSelect';
 import React, { useState, useEffect } from 'react';
 import { useParams, Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -474,7 +475,7 @@ export function TraineeDetail() {
             {plan && (
               <label className="flex items-center gap-2 text-xs font-semibold text-slate-500">
                 <span>Week</span>
-                <select
+                <SearchableSelect
                   value={selectedWeek}
                   onChange={(event) => setSelectedWeek(Number(event.target.value))}
                   className="min-w-40 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-slate-700 outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
@@ -485,7 +486,7 @@ export function TraineeDetail() {
                       Week {week.weekNumber}{week.isBuffer ? ' (Buffer)' : ''}
                     </option>
                   ))}
-                </select>
+                </SearchableSelect>
                 <span className="sr-only">of {totalWeeksCount} weeks</span>
               </label>
             )}
@@ -819,7 +820,7 @@ export function TraineeDetail() {
                             )}
 
                             {field.type === 'select' && (
-                              <select
+                              <SearchableSelect
                                 required={field.required}
                                 value={val}
                                 onChange={(e) => handleAnswerChange(field.key, e.target.value)}
@@ -831,7 +832,7 @@ export function TraineeDetail() {
                                     {opt}
                                   </option>
                                 ))}
-                              </select>
+                              </SearchableSelect>
                             )}
                           </div>
                         );

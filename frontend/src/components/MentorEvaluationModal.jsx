@@ -1,3 +1,4 @@
+import { SearchableSelect } from './SearchableSelect';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Check, ChevronLeft, ChevronRight, ClipboardCheck, UserRound } from 'lucide-react';
 import { Modal } from './Modal';
@@ -39,14 +40,14 @@ function RatingRows({ items, scores, onChange }) {
             <span className="block text-sm font-bold text-slate-800">{title}</span>
             <span className="mt-1 block text-xs text-slate-500">{description}</span>
           </span>
-          <select
+          <SearchableSelect
             value={scores[key] ?? ''}
             onChange={(event) => onChange(key, event.target.value ? Number(event.target.value) : '')}
             className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100"
           >
             <option value="">Select score</option>
             {scale.map((label, index) => <option key={label} value={index + 1}>{label}</option>)}
-          </select>
+          </SearchableSelect>
         </label>
       ))}
     </div>

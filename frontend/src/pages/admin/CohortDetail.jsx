@@ -1,3 +1,4 @@
+import { SearchableSelect } from './../../components/SearchableSelect';
 import React, { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -612,7 +613,7 @@ export function CohortDetail() {
         {[
           { key: 'overview', label: 'Overview', icon: BookOpen },
           { key: 'nominations', label: `Mentor Details`, icon: Users },
-          { key: 'assignments', label: `Assign Mentors (${cohort.assignedTraineeCount || 0}/${cohort.traineeCount || 0})`, icon: Award },
+          { key: 'assignments', label: `Assign Mentors to Trainees (${cohort.assignedTraineeCount || 0}/${cohort.traineeCount || 0})`, icon: Award },
           { key: 'talentnext', label: `TalentNext (${cohort?.talentnextCourses?.length || 0})`, icon: Sparkles },
           { key: 'leadership', label: 'Leadership', icon: ClipboardList },
         ].map((tab) => {
@@ -859,7 +860,7 @@ export function CohortDetail() {
               )}
             </div>
             <div className="flex items-center gap-2 w-full md:w-auto">
-              <select
+              <SearchableSelect
                 value={assignmentFilter}
                 onChange={(e) => setAssignmentFilter(e.target.value)}
                 className="w-full md:w-44 px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-xs"
@@ -867,7 +868,7 @@ export function CohortDetail() {
                 <option value="ALL">All Mentors</option>
                 <option value="ASSIGNED">With Trainees</option>
                 <option value="UNASSIGNED">No Trainees Yet</option>
-              </select>
+              </SearchableSelect>
             </div>
           </div>
 
@@ -972,7 +973,7 @@ export function CohortDetail() {
                         {assignedTrainees.length === 0 ? (
                           <div className="p-3 rounded-xl bg-slate-50/60 border border-slate-100 text-center">
                             <p className="text-[11px] text-slate-400 italic">No trainees allocated to this mentor yet.</p>
-                            <p className="text-[10px] text-slate-400 mt-0.5">Go to the "Assign Mentors" tab to pair mentees.</p>
+                            <p className="text-[10px] text-slate-400 mt-0.5">Go to the "Assign Mentors to Trainees" tab to pair mentees.</p>
                           </div>
                         ) : (
                           <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
@@ -1311,7 +1312,7 @@ export function CohortDetail() {
                 className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-xs outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100"
               />
             </label>
-            <select
+            <SearchableSelect
               aria-label="Filter trainees by assigned mentor"
               value={assignmentMentorFilter}
               onChange={(event) => setAssignmentMentorFilter(event.target.value)}
@@ -1322,7 +1323,7 @@ export function CohortDetail() {
               {assignmentMentors.map((mentor) => (
                 <option key={mentor.id} value={mentor.id}>{mentor.name}{mentor.isActive === false || mentor.isAccountActive === false ? ' · Globally deactivated' : mentor.isCohortAccessActive === false ? ' · Cohort access deactivated' : ''}</option>
               ))}
-            </select>
+            </SearchableSelect>
           </div>
 
           <div className="overflow-x-auto border-y border-slate-200">
@@ -1371,7 +1372,7 @@ export function CohortDetail() {
                         </span>
                       </td>
                       <td className="px-4 py-3">
-                      <select
+                      <SearchableSelect
                         value={currentMentorId}
                         disabled={trainee.status === 'dropped_out' || isLocked}
                         onChange={(e) => {
@@ -1391,7 +1392,7 @@ export function CohortDetail() {
                             {m.name} ({m.employeeId || 'EMP'}) · {m.assignedTraineesCount} trainees
                           </option>
                         ))}
-                      </select>
+                      </SearchableSelect>
                       {assignedMentorIsDeactivated && trainee.status !== 'dropped_out' && <p className="mt-1 max-w-xs text-xs text-amber-700">Currently assigned to a deactivated mentor. Choose an active mentor to reassign.</p>}
                       {trainee.status === 'dropped_out' && <p className="mt-1 text-xs text-rose-600">Assignment closed</p>}
                       </td>
@@ -2295,7 +2296,7 @@ export function CohortDetail() {
                     placeholder="Question label..."
                     className="flex-1 px-3 py-1.5 text-xs font-semibold rounded-lg border border-slate-200 bg-white"
                   />
-                  <select
+                  <SearchableSelect
                     value={field.type}
                     onChange={(e) => {
                       const updated = [...editableFormFields];
@@ -2307,7 +2308,7 @@ export function CohortDetail() {
                     <option value="rating">Rating (1-5)</option>
                     <option value="text">Text Response</option>
                     <option value="select">Select Dropdown</option>
-                  </select>
+                  </SearchableSelect>
                   <button
                     type="button"
                     onClick={() => {

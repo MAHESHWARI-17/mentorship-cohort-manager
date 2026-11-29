@@ -1,3 +1,4 @@
+import { SearchableSelect } from './../../components/SearchableSelect';
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '../../api/client';
@@ -113,14 +114,14 @@ export default function SessionScheduling() {
       <Card>
         <div className="batch-selector">
           <label htmlFor="batch-select">Select Batch</label>
-          <select
+          <SearchableSelect
             id="batch-select"
             value={batchId}
             onChange={(e) => setBatchId(e.target.value)}
           >
             <option value="">Choose a batch...</option>
             {/* Would be populated from API */}
-          </select>
+          </SearchableSelect>
         </div>
       </Card>
 
@@ -289,7 +290,7 @@ export default function SessionScheduling() {
           <div className="form-row">
             <div className="form-group">
               <label htmlFor="session-format">Format *</label>
-              <select
+              <SearchableSelect
                 id="session-format"
                 value={formData.format}
                 onChange={(e) => setFormData({ ...formData, format: e.target.value })}
@@ -297,7 +298,7 @@ export default function SessionScheduling() {
                 <option value="online">Online</option>
                 <option value="in-person">In-Person</option>
                 <option value="hybrid">Hybrid</option>
-              </select>
+              </SearchableSelect>
             </div>
 
             {formData.format !== 'online' && (

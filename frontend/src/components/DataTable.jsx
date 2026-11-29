@@ -1,3 +1,4 @@
+import { SearchableSelect } from './SearchableSelect';
 import React, { useEffect, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 
@@ -169,7 +170,7 @@ export function DataTable({
             </span>
             <label className="flex items-center gap-1.5">
               <span>Rows</span>
-              <select
+              <SearchableSelect
                 value={limit}
                 onChange={(event) => changeLimit(Number(event.target.value))}
                 className="rounded-lg border border-slate-200 bg-white px-2 py-1 text-xs font-semibold text-slate-700"
@@ -177,7 +178,7 @@ export function DataTable({
                 {[10, 25, 50, 100].map((option) => (
                   <option key={option} value={option}>{option}</option>
                 ))}
-              </select>
+              </SearchableSelect>
             </label>
           </div>
           <div className="flex items-center gap-1">

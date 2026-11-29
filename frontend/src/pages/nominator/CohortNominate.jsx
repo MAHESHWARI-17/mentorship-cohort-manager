@@ -1,3 +1,4 @@
+import { SearchableSelect } from './../../components/SearchableSelect';
 import React, { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -284,7 +285,7 @@ export function CohortNominate() {
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
                     Location
                   </label>
-                  <select
+                  <SearchableSelect
                     required
                     value={traineeLocation}
                     onChange={(e) => {
@@ -306,14 +307,14 @@ export function CohortNominate() {
                         <option key={city} value={`${city}, ${country}`}>{city}, USA</option>
                       ))}
                     </optgroup>
-                  </select>
+                  </SearchableSelect>
                 </div>
 
                 <div>
                   <label className="block text-xs font-bold text-slate-700 uppercase tracking-wider mb-1">
                     Time Zone
                   </label>
-                  <select
+                  <SearchableSelect
                     required
                     value={traineeTimezone}
                     onChange={(e) => setTraineeTimezone(e.target.value)}
@@ -324,7 +325,7 @@ export function CohortNominate() {
                     {timezoneOptions.map(({ value, label }) => (
                       <option key={value} value={value}>{label}</option>
                     ))}
-                  </select>
+                  </SearchableSelect>
                 </div>
 
                 <button

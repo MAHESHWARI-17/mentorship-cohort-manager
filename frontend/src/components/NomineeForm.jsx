@@ -1,3 +1,4 @@
+import { SearchableSelect } from './SearchableSelect';
 import React, { useState } from 'react';
 import { Save, UserPlus } from 'lucide-react';
 import { cities, timezonesByCountry } from '../data/cities';
@@ -71,7 +72,7 @@ export function NomineeForm({ kind, onSubmit, isPending = false, initialValues =
       </div>
       <div>
         <label className={labelClass}>Location{isTrainee ? '' : ' (optional)'}</label>
-        <select
+        <SearchableSelect
           required={isTrainee}
           value={location}
           onChange={(e) => {
@@ -91,11 +92,11 @@ export function NomineeForm({ kind, onSubmit, isPending = false, initialValues =
               ))}
             </optgroup>
           ))}
-        </select>
+        </SearchableSelect>
       </div>
       <div>
         <label className={labelClass}>Time Zone{isTrainee ? '' : ' (optional)'}</label>
-        <select
+        <SearchableSelect
           required={isTrainee}
           value={timezone}
           onChange={(e) => setTimezone(e.target.value)}
@@ -106,7 +107,7 @@ export function NomineeForm({ kind, onSubmit, isPending = false, initialValues =
           {timezoneOptions.map(({ value, label }) => (
             <option key={value} value={value}>{label}</option>
           ))}
-        </select>
+        </SearchableSelect>
       </div>
       <div className={isEdit ? 'flex flex-col-reverse gap-2 sm:flex-row sm:justify-end' : ''}>
         {isEdit && onCancel && (

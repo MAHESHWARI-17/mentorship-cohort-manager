@@ -1,3 +1,4 @@
+import { SearchableSelect } from './../../components/SearchableSelect';
 import React, { useState, useEffect } from 'react';
 import api from '../../api/client';
 import { useToast } from '../../context/ToastContext';
@@ -308,7 +309,7 @@ export default function UserManagement() {
 
           <div className="form-group">
             <label htmlFor="role">Role *</label>
-            <select 
+            <SearchableSelect 
               id="role"
               value={formData.role}
               onChange={(e) => setFormData({ ...formData, role: e.target.value })}
@@ -317,7 +318,7 @@ export default function UserManagement() {
               <option value="mentor">Mentor</option>
               <option value="nominator">Nominator</option>
               <option value="trainee">Trainee</option>
-            </select>
+            </SearchableSelect>
           </div>
 
           <div className="form-group">
@@ -333,7 +334,7 @@ export default function UserManagement() {
 
           <div className="form-group">
             <label htmlFor="timezone">Timezone</label>
-            <select 
+            <SearchableSelect 
               id="timezone"
               value={formData.timezone}
               onChange={(e) => setFormData({ ...formData, timezone: e.target.value })}
@@ -346,7 +347,7 @@ export default function UserManagement() {
               <option value="PST">Pacific Time (PST)</option>
               <option value="IST">Indian Standard Time (IST)</option>
               <option value="GST">Gulf Standard Time (GST)</option>
-            </select>
+            </SearchableSelect>
           </div>
 
           <div className="modal-actions">

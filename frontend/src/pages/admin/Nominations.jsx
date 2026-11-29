@@ -1,3 +1,4 @@
+import { SearchableSelect } from './../../components/SearchableSelect';
 import React, { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Award, Copy, KeyRound, Search, UserCheck, UserPlus, Users, Pencil } from 'lucide-react';
@@ -52,7 +53,8 @@ export function Nominations() {
     queryFn: async () => {
       const res = await api.get(`/nominations/${kind}s`, {
         params: {
-          allocation,
+          allocation: allocation.startsWith('cohort:') ? 'all' : allocation,
+          cohort_id: allocation.startsWith('cohort:') ? allocation.slice(7) : undefined,
           nominator_id: nominatorFilter || undefined,
           search: debouncedSearch || undefined,
           page,
@@ -73,7 +75,7 @@ export function Nominations() {
   const { data: cohortsData } = useQuery({
     queryKey: ['cohorts', 'forAllocation'],
     queryFn: async () => (await api.get('/cohorts?limit=100')).data,
-    enabled: !!editingNominee,
+    enabled: isNomineeTab || !!editingNominee,
   });
   const openCohorts = (cohortsData?.items || []).filter((cohort) => cohort.status !== 'closed'
     || (editingNominee?.cohortIds || (editingNominee?.cohortId ? [editingNominee.cohortId] : [])).includes(cohort.id));
@@ -170,7 +172,16 @@ export function Nominations() {
     },
     {
       key: 'actions', header: 'Manage', className: 'w-[12%]', headerClassName: 'w-[12%]',
-      render: (row) => <div className="flex flex-col items-start"><button type="button" onClick={() => setDetailsNominee(row)} aria-label={`Edit details of ${row.name}`} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50"><Pencil className="h-3.5 w-3.5" />Edit details</button><button type="button" onClick={() => openAssignmentEditor(row)} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50"><Pencil className="h-3.5 w-3.5" />Edit cohorts</button></div>,
+      render: (row) => <div className="flex flex-col items-start"><button type="button" onClick={() => setDetailsNominee(row)} aria-label={`Edit details of ${row.name}`} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50"><Pencil className="h-3.5 w-3.5" />Edit details</button><button
+  type="button"
+  onClick={() => openAssignmentEditor(row)}
+  className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50"
+>
+  <Pencil className="h-3.5 w-3.5" />
+  {row.cohortNames?.length || row.cohortName
+    ? 'Edit cohorts'
+    : 'Add to cohort'}
+</button></div>,
     },
   ] : [
     { key: 'name', header: 'Trainee', render: (row) => <PersonCell primary={row.name} secondary={row.email} /> },
@@ -322,7 +333,7 @@ export function Nominations() {
                 className="w-full pl-10 pr-3 py-2 text-xs font-medium rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
               />
             </div>
-            <select
+            <SearchableSelect
               value={allocation}
               onChange={(event) => setAllocation(event.target.value)}
               className="px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 bg-white"
@@ -330,8 +341,9 @@ export function Nominations() {
               <option value="unallocated">Not in a cohort</option>
               <option value="allocated">Already in a cohort</option>
               <option value="all">All nominations</option>
-            </select>
-            <select
+              {(cohortsData?.items || []).map((cohort) => <option key={cohort.id} value={`cohort:${cohort.id}`}>{cohort.name}</option>)}
+            </SearchableSelect>
+            <SearchableSelect
               value={nominatorFilter}
               onChange={(event) => setNominatorFilter(event.target.value)}
               className="px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 bg-white"
@@ -341,7 +353,7 @@ export function Nominations() {
               {nominators.map((nominator) => (
                 <option key={nominator.id} value={nominator.id}>{nominator.name}</option>
               ))}
-            </select>
+            </SearchableSelect>
             <button
               type="button"
               onClick={() => setIsAddOpen(true)}

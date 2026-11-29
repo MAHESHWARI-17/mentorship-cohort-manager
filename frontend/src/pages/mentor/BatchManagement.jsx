@@ -1,3 +1,4 @@
+import { SearchableSelect } from './../../components/SearchableSelect';
 import React, { useEffect, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -436,7 +437,7 @@ export default function BatchManagement() {
         ) : availableCohorts.length > 1 ? (
           <div className="cohort-selector">
             <label htmlFor="cohort-select">Select Cohort</label>
-            <select
+            <SearchableSelect
               id="cohort-select"
               value={cohortId}
               onChange={(e) => {
@@ -453,7 +454,7 @@ export default function BatchManagement() {
                   {cohort.name}{cohort.accessActive === false ? ' — Access deactivated' : ''}
                 </option>
               ))}
-            </select>
+            </SearchableSelect>
           </div>
         ) : (
           <div className="empty-state">
@@ -586,7 +587,7 @@ export default function BatchManagement() {
               </label>
               <label className="batch-trainee-location-filter">
                 <span>Filter by location</span>
-                <select
+                <SearchableSelect
                   value={traineeLocationFilter}
                   onChange={(event) => setTraineeLocationFilter(event.target.value)}
                 >
@@ -597,7 +598,7 @@ export default function BatchManagement() {
                   {cohortTrainees.some((trainee) => !trainee.location?.trim()) && (
                     <option value={MISSING_LOCATION}>Not provided</option>
                   )}
-                </select>
+                </SearchableSelect>
               </label>
             </div>
 
@@ -849,7 +850,7 @@ export default function BatchManagement() {
                     </label>
                     <label className="batch-trainee-location-filter">
                       <span>Filter by location</span>
-                      <select
+                      <SearchableSelect
                         value={traineeLocationFilter}
                         onChange={(event) => setTraineeLocationFilter(event.target.value)}
                       >
@@ -860,7 +861,7 @@ export default function BatchManagement() {
                         {cohortTrainees.some((trainee) => !trainee.location?.trim()) && (
                           <option value={MISSING_LOCATION}>Not provided</option>
                         )}
-                      </select>
+                      </SearchableSelect>
                     </label>
                   </div>
                   {traineesLoading ? (
@@ -968,7 +969,7 @@ export default function BatchManagement() {
           <div className="form-row">
             <div className="form-group">
               <label htmlFor="new-session-format">Meeting format</label>
-              <select
+              <SearchableSelect
                 id="new-session-format"
                 value={sessionFormData.format}
                 onChange={(event) => setSessionFormData({ ...sessionFormData, format: event.target.value })}
@@ -976,7 +977,7 @@ export default function BatchManagement() {
                 <option value="online">Online</option>
                 <option value="in-person">In person</option>
                 <option value="hybrid">Hybrid</option>
-              </select>
+              </SearchableSelect>
             </div>
             {sessionFormData.format !== 'online' && (
               <div className="form-group">

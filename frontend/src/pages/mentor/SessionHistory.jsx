@@ -1,3 +1,4 @@
+import { SearchableSelect } from './../../components/SearchableSelect';
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -121,7 +122,7 @@ export default function SessionHistory() {
 
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 py-2.5">
         <label htmlFor="session-history-cohort" className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">Cohort</label>
-        <select
+        <SearchableSelect
           id="session-history-cohort"
           value={cohortId || 'all'}
           onChange={(event) => {
@@ -134,7 +135,7 @@ export default function SessionHistory() {
         >
           <option value="all">All my cohorts</option>
           {cohorts.map((cohort) => <option key={cohort.id} value={cohort.id} disabled={cohort.accessActive === false}>{cohort.name}{cohort.accessActive === false ? ' — Access deactivated' : ''}</option>)}
-        </select>
+        </SearchableSelect>
       </div>
 
       {/* ── Stats strip ── */}
@@ -154,7 +155,7 @@ export default function SessionHistory() {
         {/* Status filter inline */}
         <div className="ml-auto flex items-center gap-2">
           <span className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Status</span>
-          <select
+          <SearchableSelect
             value={statusFilter}
             onChange={(event) => setStatusFilter(event.target.value)}
             className="rounded border border-slate-200 bg-white px-2 py-1 text-xs text-slate-700 outline-none focus:border-emerald-500"
@@ -164,7 +165,7 @@ export default function SessionHistory() {
             <option value="in_progress">In progress</option>
             <option value="completed">Completed</option>
             <option value="cancelled">Cancelled</option>
-          </select>
+          </SearchableSelect>
           <span className="text-[11px] text-slate-400">{filteredSessions.length} shown</span>
         </div>
       </div>

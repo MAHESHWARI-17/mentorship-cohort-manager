@@ -1,3 +1,4 @@
+import { SearchableSelect } from './../../components/SearchableSelect';
 import React, { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { BarChart3, FileText, LoaderCircle, Printer, RefreshCw } from 'lucide-react';
@@ -13,6 +14,7 @@ const REPORT_SECTIONS = [
   { id: 'trainees', label: 'Trainee details', description: 'Employee ID, location, mentor assignment, and progress.' },
   { id: 'batches', label: 'Training groups and progress', description: 'Batch membership, progress, completion and status.' },
   { id: 'sessions', label: 'Sessions and attendance', description: 'Session schedule and each trainee’s recorded attendance.' },
+  { id: 'assignments', label: 'Assignments report', description: 'Assignments by cohort, mentor, due date and trainee completion status.' },
 ];
 
 const number = (value, digits = 0) => Number(value || 0).toLocaleString(undefined, {
@@ -103,6 +105,7 @@ function buildReportDataset(cohorts, records) {
     trainees,
     batches,
     sessions,
+    assignments: records.flatMap(record => (record.assignments || []).map(item => ({ ...item, reportCohort: record.cohort }))),
     totals: {
       cohortCount: cohortIds.size,
       mentorCount: mentors.length,
@@ -120,6 +123,10 @@ function buildReportDataset(cohorts, records) {
       absentCount: markedAttendance.filter((entry) => entry.status === 'absent').length,
       attendanceRate: markedAttendance.length ? (presentCount / markedAttendance.length) * 100 : 0,
       completedSessions: sessions.filter((session) => session.status === 'completed').length,
+      assignmentCount: records.reduce((sum, record) => sum + (record.assignmentReport?.totalAssignments || 0), 0),
+      assignmentRecipients: records.reduce((sum, record) => sum + (record.assignmentReport?.totalRecipients || 0), 0),
+      assignmentCompleted: records.reduce((sum, record) => sum + (record.assignmentReport?.completed || 0), 0),
+      assignmentPending: records.reduce((sum, record) => sum + (record.assignmentReport?.pending || 0), 0),
     },
     batchAnalyticsById,
   };
@@ -162,10 +169,11 @@ export function AdminReports() {
     setIsGenerating(true);
     try {
       const records = await Promise.all(reportCohorts.map(async (cohort) => {
-        const [mentorResponse, traineeResponse, groupsResponse] = await Promise.all([
+        const [mentorResponse, traineeResponse, groupsResponse, assignmentResponse] = await Promise.all([
           api.get(`/cohorts/${cohort.id}/mentors?limit=100`),
           api.get(`/cohorts/${cohort.id}/trainees?limit=100`),
           api.get(`/sessions/cohort/${cohort.id}/overview`),
+          api.get('/admin/reports/assignments', { params: { cohort_id: cohort.id } }),
         ]);
         const groups = groupsResponse.data || [];
         const cohortBatches = groups.flatMap((group) => group.batches || []);
@@ -182,6 +190,8 @@ export function AdminReports() {
           mentors: mentorResponse.data?.items || [],
           trainees: traineeResponse.data?.items || [],
           groups,
+          assignments: assignmentResponse.data?.assignments || [],
+          assignmentReport: assignmentResponse.data || {},
           batchAnalytics: Object.fromEntries(analyticsEntries),
         };
       }));
@@ -237,18 +247,18 @@ export function AdminReports() {
             <div className="grid sm:grid-cols-2 gap-4">
               <label className="block">
                 <span className="text-sm font-bold text-slate-700">Cohort scope</span>
-                <select value={cohortScope} onChange={(event) => setCohortScope(event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm">
+                <SearchableSelect value={cohortScope} onChange={(event) => setCohortScope(event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm">
                   <option value="all">All cohorts</option>
                   <option value="one">One cohort</option>
-                </select>
+                </SearchableSelect>
               </label>
               {cohortScope === 'one' && (
                 <label className="block">
                   <span className="text-sm font-bold text-slate-700">Select cohort</span>
-                  <select value={selectedCohortId} onChange={(event) => setSelectedCohortId(event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm">
+                  <SearchableSelect value={selectedCohortId} onChange={(event) => setSelectedCohortId(event.target.value)} className="mt-1.5 w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm">
                     <option value="">Choose a cohort…</option>
                     {cohorts.map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}
-                  </select>
+                  </SearchableSelect>
                 </label>
               )}
             </div>
@@ -377,6 +387,20 @@ export function AdminReports() {
                   ))}
                 </div>
               )}
+            </section>
+          )}
+
+          {sectionEnabled('assignments') && (
+            <section className="space-y-4">
+              <h3 className="text-lg font-bold text-slate-800">Assignments report</h3>
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                {[['Assignments', report.data.totals.assignmentCount], ['Trainee assignments', report.data.totals.assignmentRecipients], ['Completed', report.data.totals.assignmentCompleted], ['Pending', report.data.totals.assignmentPending]].map(([label,value]) => <div key={label} className="rounded-xl border border-slate-200 p-3"><p className="text-xs text-slate-500">{label}</p><p className="mt-1 text-2xl font-bold text-slate-900">{number(value)}</p></div>)}
+              </div>
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="w-full text-sm"><thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="p-3">Assignment</th><th className="p-3">Cohort</th><th className="p-3">Mentor</th><th className="p-3">Assigned</th><th className="p-3">Due date</th><th className="p-3">Completed</th><th className="p-3">Pending</th></tr></thead><tbody className="divide-y divide-slate-100">{report.data.assignments.map(a => <tr key={a.id}><td className="p-3 font-semibold">{a.title}</td><td className="p-3">{a.reportCohort.name}</td><td className="p-3">{a.mentorName || '—'}</td><td className="p-3">{new Date(a.createdAt).toLocaleDateString()}</td><td className="p-3">{new Date(a.dueDate).toLocaleDateString()}</td><td className="p-3 font-semibold text-emerald-700">{a.completedCount}</td><td className="p-3 font-semibold text-amber-700">{a.pendingCount}</td></tr>)}</tbody></table>
+                {report.data.assignments.length === 0 && <p className="p-5 text-sm text-slate-500">No assignments were created for the selected cohorts.</p>}
+              </div>
+              {report.data.assignments.map(a => <details key={`${a.id}-recipients`} className="rounded-xl border border-slate-200 px-4 py-3"><summary className="cursor-pointer text-sm font-semibold">{a.title} · trainee completion details</summary><div className="mt-3 grid sm:grid-cols-2 lg:grid-cols-3 gap-2">{a.trainees.map((t,i)=><div key={`${a.id}-${i}`} className="flex justify-between gap-2 rounded-lg bg-slate-50 px-3 py-2 text-xs"><span>{t.traineeName} · {t.batchName || 'Unassigned'}</span><span className={t.completed?'font-bold text-emerald-700':'font-bold text-amber-700'}>{t.completed?'Completed':'Pending'}</span></div>)}</div></details>)}
             </section>
           )}
 

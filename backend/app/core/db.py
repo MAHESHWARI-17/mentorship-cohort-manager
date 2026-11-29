@@ -77,6 +77,11 @@ async def init_indexes():
     await db.trainees.create_index([("cohortId", pymongo.ASCENDING), ("location", pymongo.ASCENDING)])
     await db.trainees.create_index([("cohortId", pymongo.ASCENDING), ("timezone", pymongo.ASCENDING)])
     
+    # Cohort assignment indexes
+    await db.assignments.create_index([("cohortId", pymongo.ASCENDING), ("createdAt", pymongo.DESCENDING)])
+    await db.assignmentCompletions.create_index([("assignmentId", pymongo.ASCENDING), ("traineeId", pymongo.ASCENDING)], unique=True)
+    await db.assignmentCompletions.create_index([("cohortId", pymongo.ASCENDING), ("batchId", pymongo.ASCENDING)])
+
     # Sessions index {batchId, sessionDate}
     await db.sessions.create_index([("batchId", pymongo.ASCENDING)])
     await db.sessions.create_index([("batchId", pymongo.ASCENDING), ("sessionDate", pymongo.DESCENDING)])

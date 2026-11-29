@@ -1,3 +1,4 @@
+import { SearchableSelect } from './../../components/SearchableSelect';
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../api/client';
@@ -269,7 +270,7 @@ export function TrainingTemplates() {
                   <span className="truncate">{course.name}</span>
                 </label>
                 {assignment && (
-                  <select
+                  <SearchableSelect
                     aria-label={`${course.name} requirement`}
                     value={assignment.isMandatory ? 'required' : 'optional'}
                     onChange={(event) => onChange(assignments.map((item) => item.courseId === course.id
@@ -279,7 +280,7 @@ export function TrainingTemplates() {
                   >
                     <option value="required">Required</option>
                     <option value="optional">Optional</option>
-                  </select>
+                  </SearchableSelect>
                 )}
               </div>
             );

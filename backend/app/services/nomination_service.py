@@ -280,11 +280,24 @@ class NominationService:
         nominator_id: Optional[str] = None,
         page: int = 1,
         limit: int = 25,
+        cohort_id: Optional[str] = None,
     ) -> dict:
-        """Admin view of every nominated mentor/trainee, with their nominator and
-        (if any) the cohort they were added to."""
+        """Admin view of every nominated mentor/trainee, with optional cohort filtering."""
         query: dict = {}
         filters = []
+        if cohort_id:
+            cohort_values = [cohort_id]
+            try:
+                cohort_values.append(ObjectId(cohort_id))
+            except Exception:
+                pass
+            if kind == "mentor":
+                filters.append({"$or": [
+                    {"cohortIds": {"$in": cohort_values}},
+                    {"cohortId": {"$in": cohort_values}},
+                ]})
+            else:
+                filters.append({"cohortId": {"$in": cohort_values}})
         if kind == "mentor":
             if allocation == "unallocated":
                 filters.append({"$or": [

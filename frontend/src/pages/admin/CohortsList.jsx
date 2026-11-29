@@ -1,3 +1,4 @@
+import { SearchableSelect } from './../../components/SearchableSelect';
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
@@ -380,7 +381,7 @@ export function CohortsList() {
                 <th className="px-4 py-3">Status / timeline</th>
                 <th className="px-4 py-3">Mentors</th>
                 <th className="px-4 py-3">Trainees</th>
-                <th className="px-4 py-3">Assignment</th>
+                <th className="px-4 py-3">Mentor - Assigned Trainees</th>
                 <th className="px-4 py-3">Progress</th>
                 <th className="px-4 py-3 text-right">Actions</th>
               </tr>
@@ -532,7 +533,7 @@ export function CohortsList() {
                   <label className="block text-xs font-semibold text-slate-600 mb-1.5">
                     Select Base Training Template (Deep-Copied to this Cohort)
                   </label>
-                  <select
+                  <SearchableSelect
                     value={selectedTrainingTplId}
                     onChange={(e) => handleSelectTrainingTemplate(e.target.value)}
                     className="w-full px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500"
@@ -543,7 +544,7 @@ export function CohortsList() {
                         {t.name} ({t.totalWeeks} Weeks, {t.weeks?.reduce((acc, w) => acc + (w.courses?.length || 0), 0)} courses)
                       </option>
                     ))}
-                  </select>
+                  </SearchableSelect>
 
                   {customPlan.weeks?.length > 0 && (
                     <div className="mt-2.5 p-3 rounded-xl bg-blue-50/50 border border-blue-100 text-xs text-blue-900 flex items-center justify-between">
@@ -678,7 +679,7 @@ export function CohortsList() {
                   <label className="block text-xs font-semibold text-slate-600 mb-1.5">
                     Select Base Feedback Form Template
                   </label>
-                  <select
+                  <SearchableSelect
                     value={selectedFeedbackTplId}
                     onChange={(e) => handleSelectFeedbackTemplate(e.target.value)}
                     className="w-full px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-purple-500"
@@ -689,7 +690,7 @@ export function CohortsList() {
                         {f.name} ({f.fields?.length || 0} questions)
                       </option>
                     ))}
-                  </select>
+                  </SearchableSelect>
 
                   {customForm.fields?.length > 0 && (
                     <div className="mt-2.5 p-3 rounded-xl bg-purple-50/50 border border-purple-100 text-xs text-purple-900 flex items-center justify-between">
@@ -731,7 +732,7 @@ export function CohortsList() {
                           placeholder="Question / metric label..."
                           className="flex-1 px-2.5 py-1 text-xs rounded border border-slate-200 focus:ring-1 focus:ring-purple-500 font-semibold"
                         />
-                        <select
+                        <SearchableSelect
                           value={field.type}
                           onChange={(e) => handleUpdateField(fIdx, 'type', e.target.value)}
                           className="px-2 py-1 text-xs rounded border border-slate-200 bg-white"
@@ -739,7 +740,7 @@ export function CohortsList() {
                           <option value="rating">Rating (1-5)</option>
                           <option value="text">Text Response</option>
                           <option value="select">Multiple Choice</option>
-                        </select>
+                        </SearchableSelect>
                         <button
                           type="button"
                           onClick={() => handleRemoveField(fIdx)}
