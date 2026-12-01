@@ -1,3 +1,4 @@
+from app.core.readonly import require_open, require_resource_open
 """
 Batch management endpoints for organizing trainees
 """
@@ -27,6 +28,7 @@ async def create_batch(
     current_user: dict = Depends(require_mentor),
     db: AsyncIOMotorDatabase = Depends(get_database)
 ):
+    await require_open(db, data.cohortId)
     """
     Create a new batch for organizing trainees
     Only mentors can create batches in their assigned cohorts
@@ -118,6 +120,8 @@ async def create_batch(
         }
         
         result = await db.batches.insert_one(batch_doc)
+        from app.integrations.service import provision
+        await provision(db, cohort=batch_doc["cohortId"], mentor=batch_doc["mentorId"], batch=result.inserted_id)
         batch_id = str(result.inserted_id)
         
         batch_trainees = []
@@ -342,6 +346,7 @@ async def update_batch(
     current_user: dict = Depends(require_mentor),
     db: AsyncIOMotorDatabase = Depends(get_database)
 ):
+    await require_resource_open(db, "batches", batch_id)
     """Update batch details"""
     try:
         batch = await db.batches.find_one({"_id": ObjectId(batch_id)})
@@ -455,6 +460,7 @@ async def add_trainees_to_batch(
     current_user: dict = Depends(require_mentor),
     db: AsyncIOMotorDatabase = Depends(get_database)
 ):
+    await require_resource_open(db, "batches", batch_id)
     """Add trainees to a batch"""
     try:
         batch = await db.batches.find_one({"_id": ObjectId(batch_id)})
@@ -565,6 +571,7 @@ async def remove_trainees_from_batch(
     current_user: dict = Depends(require_mentor),
     db: AsyncIOMotorDatabase = Depends(get_database)
 ):
+    await require_resource_open(db, "batches", batch_id)
     """Remove trainees from a batch"""
     try:
         batch = await db.batches.find_one({"_id": ObjectId(batch_id)})
@@ -615,6 +622,7 @@ async def delete_batch(
     current_user: dict = Depends(require_mentor),
     db: AsyncIOMotorDatabase = Depends(get_database)
 ):
+    await require_resource_open(db, "batches", batch_id)
     """Delete a mentor-owned batch and its sessions after explicit completed-session confirmation."""
     try:
         try:

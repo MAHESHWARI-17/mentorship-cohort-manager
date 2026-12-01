@@ -1,4 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import { blockReadOnly } from "../../components/ReadOnlyGuard";
+import MicrosoftDrafts from "../../components/MicrosoftDrafts";
+import React, { useEffect, useRef, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../api/client';
@@ -35,6 +37,8 @@ export default function BatchManagement() {
   const requestedCohortId = searchParams.get('cohortId') || '';
   const { showToast } = useToast();
   const queryClient = useQueryClient();
+  const outlookWindowRef = useRef(null);
+  const [prepareOutlook, setPrepareOutlook] = useState(false);
 
   const [cohortId, setCohortId] = useState(requestedCohortId);
   const [showCreateModal, setShowCreateModal] = useState(false);
@@ -53,6 +57,7 @@ export default function BatchManagement() {
   });
   const [sessionFormData, setSessionFormData] = useState({
     title: '',
+    description: '',
     sessionDate: '',
     startTime: '09:00',
     endTime: '10:00',
@@ -287,7 +292,19 @@ export default function BatchManagement() {
   });
 
   const cancelSessionMutation = useMutation({
-    mutationFn: async (session) => api.post(`/sessions/${session.id}/cancel`),
+    mutationFn: async ({session, notify, popup}) => {
+      try { await api.post(`/sessions/${session.id}/cancel`); }
+      catch (error) { popup?.close(); throw error; }
+      if (notify) {
+        try {
+          const {data} = await api.post(`/integrations/prepare/cancel/${session.id}`);
+          const url = data[0]?.url;
+          if (!url) throw new Error('No Outlook link');
+          if (popup && !popup.closed) popup.location.href = url;
+          else showToast('Outlook popup blocked. Open the cancellation email from the session card.', 'error');
+        } catch (error) { popup?.close(); showToast('Session cancelled. Outlook preparation failed; retry from Session History.', 'error'); }
+      }
+    },
     onSuccess: async () => {
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['batchSessions', selectedBatch?.id] }),
@@ -320,7 +337,25 @@ export default function BatchManagement() {
       location: data.format === 'online' ? '' : data.location,
       meetingLink: data.format === 'in-person' ? '' : data.meetingLink,
     }),
-    onSuccess: async () => {
+    onSuccess: async (response) => {
+      if (prepareOutlook) {
+        try {
+          const prepared = await api.post(`/integrations/prepare/calendar/${response.data.id}`);
+          const eventUrl = Array.isArray(prepared.data) ? prepared.data[0]?.url : prepared.data?.url;
+          if (eventUrl && outlookWindowRef.current && !outlookWindowRef.current.closed) {
+            outlookWindowRef.current.location.href = eventUrl;
+          } else if (eventUrl) {
+            window.open(eventUrl, '_blank', 'noopener,noreferrer');
+          } else {
+            throw new Error('Outlook did not return a calendar invitation link');
+          }
+          showToast('Session created. Review the prefilled Outlook event and click Send/Save manually.', 'success');
+        } catch (error) {
+          if (outlookWindowRef.current && !outlookWindowRef.current.closed) outlookWindowRef.current.close();
+          showToast(error.response?.data?.detail || error.message || 'Session created, but Outlook invitation could not be prepared.', 'error');
+        }
+      }
+      setPrepareOutlook(false);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['batchSessions', selectedBatch?.id] }),
         queryClient.invalidateQueries({ queryKey: ['adminCohortSessionOverview', cohortId] }),
@@ -328,6 +363,7 @@ export default function BatchManagement() {
       setShowCreateSessionModal(false);
       setSessionFormData({
         title: '',
+        description: '',
         sessionDate: '',
         startTime: '09:00',
         endTime: '10:00',
@@ -337,7 +373,10 @@ export default function BatchManagement() {
       });
       showToast('Session scheduled successfully', 'success');
     },
-    onError: (error) => showToast(error.response?.data?.detail || 'Failed to schedule session', 'error'),
+    onError: (error) => {
+      if (outlookWindowRef.current && !outlookWindowRef.current.closed) outlookWindowRef.current.close();
+      showToast(error.response?.data?.detail || 'Failed to schedule session', 'error');
+    },
   });
 
   const markAttendanceMutation = useMutation({
@@ -376,6 +415,15 @@ export default function BatchManagement() {
       showToast('Session date must fall within the cohort timeline', 'error');
       return;
     }
+    // Open a blank tab synchronously from the user's click so popup blockers
+    // do not prevent the later Outlook redirect after the API calls complete.
+    if (prepareOutlook) {
+      outlookWindowRef.current = window.open('about:blank', '_blank');
+      if (outlookWindowRef.current) {
+        outlookWindowRef.current.document.title = 'Preparing Outlook invitation…';
+        outlookWindowRef.current.document.body.innerHTML = '<p style="font-family:Arial;padding:24px">Preparing your Outlook calendar invitation…</p>';
+      }
+    }
     createSessionMutation.mutate(sessionFormData);
   };
 
@@ -408,13 +456,14 @@ export default function BatchManagement() {
   };
 
   return (
-    <div className="batch-management-page">
+    <div className="batch-management-page" onClickCapture={e => { if (selectedCohort?.status === "closed") blockReadOnly(e); }} onSubmitCapture={e => { if (selectedCohort?.status === "closed") { e.preventDefault(); e.stopPropagation(); } }}>
       <Link
         to={cohortId ? `/mentor/dashboard?cohortId=${encodeURIComponent(cohortId)}` : '/mentor/dashboard'}
         className="mb-3 inline-flex items-center gap-1.5 text-sm font-semibold text-slate-500 hover:text-slate-900"
       >
         <ArrowLeft className="h-4 w-4" /> Back to trainees
       </Link>
+      {selectedCohort?.status === "closed" && <p>Closed cohort — read-only.</p>}
       <div className="page-header">
         <h1>Batch Management</h1>
         <p>Organize trainees into groups for training</p>
@@ -434,7 +483,7 @@ export default function BatchManagement() {
             </span>
           </div>
         ) : availableCohorts.length > 1 ? (
-          <div className="cohort-selector">
+          <div className="cohort-selector" data-readonly-allow>
             <label htmlFor="cohort-select">Select Cohort</label>
             <select
               id="cohort-select"
@@ -727,6 +776,7 @@ export default function BatchManagement() {
                         >
                           <div className="batch-session-info">
                             <strong>{session.title}</strong>
+                            <MicrosoftDrafts kind={session.status === "cancelled" ? "cancel" : "calendar"} id={session.id} auto={false} />
                             <span>
                               {new Date(session.sessionDate).toLocaleDateString()} · {session.startTime}–{session.endTime}
                             </span>
@@ -747,6 +797,7 @@ export default function BatchManagement() {
                                 Open meeting link
                               </a>
                             )}
+                            
                             {isFutureScheduledSession(session) && (
                               <div className="mt-2 flex flex-wrap gap-2" onClick={(event) => event.stopPropagation()}>
                                 <button
@@ -755,7 +806,9 @@ export default function BatchManagement() {
                                   disabled={cancelSessionMutation.isPending || deleteSessionMutation.isPending}
                                   onClick={() => {
                                     if (window.confirm(`Cancel the upcoming session "${session.title}"? It will remain visible in session history as Cancelled.`)) {
-                                      cancelSessionMutation.mutate(session);
+                                      const notify = window.confirm('Prepare an Outlook cancellation email for the original trainees?');
+                                      const popup = notify ? window.open('about:blank', '_blank') : null;
+                                      cancelSessionMutation.mutate({session, notify, popup});
                                     }
                                   }}
                                 >
@@ -933,6 +986,16 @@ export default function BatchManagement() {
               required
             />
           </div>
+          <div className="form-group">
+            <label htmlFor="new-session-description">Description</label>
+            <textarea
+              id="new-session-description"
+              value={sessionFormData.description || ''}
+              onChange={(event) => setSessionFormData({ ...sessionFormData, description: event.target.value })}
+              placeholder="Add session agenda or instructions"
+              rows={3}
+            />
+          </div>
           <div className="form-row">
             <div className="form-group">
               <label htmlFor="new-session-date">Date *</label>
@@ -1005,7 +1068,8 @@ export default function BatchManagement() {
               </div>
             )}
           </div>
-          <div className="modal-actions">
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={prepareOutlook} onChange={e=>setPrepareOutlook(e.target.checked)} /> Prepare Outlook Calendar Invitation (manual send)</label>
+<div className="modal-actions">
             <button type="button" className="btn btn-secondary" onClick={() => setShowCreateSessionModal(false)}>
               Cancel
             </button>
