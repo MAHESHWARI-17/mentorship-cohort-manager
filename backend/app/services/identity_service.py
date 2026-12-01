@@ -5,7 +5,7 @@ from typing import Optional
 from bson import ObjectId
 from fastapi import HTTPException, status
 from motor.motor_asyncio import AsyncIOMotorDatabase
-from pymongo.errors import DuplicateKeyError
+from pymongo.errors import BulkWriteError, DuplicateKeyError
 
 
 def _normalize_email(value: str) -> str:
@@ -353,3 +353,102 @@ async def rollback_identity_update(db: AsyncIOMotorDatabase, owner_id: str, adde
 async def release_stale_identity_claims(db: AsyncIOMotorDatabase, owner_id: str, stale: list) -> None:
     if stale:
         await db.personIdentityClaims.delete_many({"claim": {"$in": stale}, "ownerId": str(owner_id)})
+
+
+async def find_identity_conflicts(
+    db: AsyncIOMotorDatabase,
+    emails: list[str],
+    employee_ids: list[str],
+) -> tuple[set[str], set[str]]:
+    """Batched conflict check across mentors, trainees, nominators, users and claims.
+
+    Returns (conflicting_emails, conflicting_employee_ids), normalized with
+    casefold(). Uses one $in lookup per field/collection rather than per row.
+    """
+    norm_emails = sorted({_normalize_email(e) for e in emails if isinstance(e, str) and e.strip()})
+    norm_emp_ids = sorted({_normalize_employee_id(eid) for eid in employee_ids if isinstance(eid, str) and eid.strip()})
+
+    conflicting_emails: set[str] = set()
+    conflicting_employee_ids: set[str] = set()
+    if not norm_emails and not norm_emp_ids:
+        return conflicting_emails, conflicting_employee_ids
+
+    if norm_emails:
+        for coll_name, extra in (
+            ("mentors", {}),
+            ("trainees", {}),
+            ("nominators", {}),
+            ("users", {"role": {"$in": ["mentor", "trainee", "nominator", "admin"]}}),
+        ):
+            query = {**extra, "email": {"$in": norm_emails}}
+            async for doc in db[coll_name].find(query, {"email": 1}):
+                val = doc.get("email")
+                if isinstance(val, str) and val.strip():
+                    conflicting_emails.add(_normalize_email(val))
+
+    if norm_emp_ids:
+        for coll_name, extra in (
+            ("mentors", {}),
+            ("trainees", {}),
+            ("nominators", {}),
+            ("users", {"role": {"$in": ["mentor", "trainee", "nominator"]}}),
+        ):
+            query = {**extra, "employeeId": {"$in": norm_emp_ids}}
+            async for doc in db[coll_name].find(query, {"employeeId": 1}):
+                val = doc.get("employeeId")
+                if isinstance(val, str) and val.strip():
+                    conflicting_employee_ids.add(_normalize_employee_id(val))
+
+    claim_keys = [f"email:{e}" for e in norm_emails] + [f"employeeId:{eid}" for eid in norm_emp_ids]
+    if claim_keys:
+        async for doc in db.personIdentityClaims.find({"claim": {"$in": claim_keys}}, {"claim": 1}):
+            claim = doc.get("claim", "")
+            if claim.startswith("email:"):
+                conflicting_emails.add(claim[len("email:"):])
+            elif claim.startswith("employeeId:"):
+                conflicting_employee_ids.add(claim[len("employeeId:"):])
+
+    return conflicting_emails, conflicting_employee_ids
+
+
+async def claim_person_identities_bulk(
+    db: AsyncIOMotorDatabase,
+    items: list[dict],
+) -> list[str]:
+    """Reserve normalized email and employeeId claims in bulk.
+
+    Each item must provide owner_type, owner_id, email, employee_id.
+    Rolls back every claim inserted by this call if any claim fails.
+    """
+    if not items:
+        return []
+
+    claim_docs = []
+    owner_ids = []
+    claim_keys = []
+    for item in items:
+        owner_id = str(item["owner_id"])
+        owner_type = item["owner_type"]
+        email_key = _normalize_email(validate_mphasis_email(item["email"]))
+        emp_key = _normalize_employee_id(validate_employee_id(item["employee_id"]))
+        owner_ids.append(owner_id)
+        for claim in (f"email:{email_key}", f"employeeId:{emp_key}"):
+            claim_keys.append(claim)
+            claim_docs.append({
+                "claim": claim,
+                "ownerType": owner_type,
+                "ownerId": owner_id,
+            })
+
+    try:
+        await db.personIdentityClaims.insert_many(claim_docs, ordered=True)
+    except (DuplicateKeyError, BulkWriteError) as exc:
+        await db.personIdentityClaims.delete_many({"ownerId": {"$in": owner_ids}})
+        detail_msg = str(exc)
+        field = "employeeId" if "employeeId:" in detail_msg else "email"
+        raise _duplicate_error(field)
+    except Exception:
+        await db.personIdentityClaims.delete_many({"ownerId": {"$in": owner_ids}})
+        raise
+
+    return claim_keys

@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Award, Copy, Download, KeyRound, Search, UserCheck, UserPlus, Users, Pencil } from 'lucide-react';
+import { Award, Copy, Download, KeyRound, Search, Upload, UserCheck, UserPlus, Users, Pencil } from 'lucide-react';
 import api from '../../api/client';
 import { useToast } from '../../context/ToastContext';
 import { Badge } from '../../components/Badge';
 import { Modal } from '../../components/Modal';
 import { DataTable, PersonCell } from '../../components/DataTable';
 import { NomineeForm } from '../../components/NomineeForm';
+import { BulkUploadModal } from '../../components/bulk/BulkUploadModal';
+import { downloadBulkTemplate } from '../../components/bulk/useBulkUpload';
+import { BulkAssignCohortModal } from '../../components/BulkAssignCohortModal';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 
 const formatDate = (value) => (value ? new Date(value).toLocaleDateString() : '—');
@@ -40,6 +43,10 @@ export function Nominations() {
   const [selectedNominatorId, setSelectedNominatorId] = useState(null);
   const [detailsTab, setDetailsTab] = useState('mentors');
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [isBulkUploadOpen, setIsBulkUploadOpen] = useState(false);
+  const [isDownloadingTemplate, setIsDownloadingTemplate] = useState(false);
+  const [selectedRowsMap, setSelectedRowsMap] = useState({});
+  const [isBulkAssignOpen, setIsBulkAssignOpen] = useState(false);
   const debouncedSearch = useDebouncedValue(search);
 
   useEffect(() => {
@@ -49,8 +56,14 @@ export function Nominations() {
     setPage(1);
     setEditingNominee(null);
     setDetailsNominee(null);
+    setIsBulkUploadOpen(false);
+    setIsBulkAssignOpen(false);
+    setSelectedRowsMap({});
   }, [activeTab]);
   useEffect(() => setPage(1), [debouncedSearch, allocation, nominatorFilter, locationFilter, cohortFilter, limit]);
+  useEffect(() => {
+    setSelectedRowsMap({});
+  }, [search, allocation, nominatorFilter, locationFilter, cohortFilter]);
 
   const { data: nominees, isLoading: nomineesLoading } = useQuery({
     queryKey: ['adminNominees', kind, allocation, nominatorFilter, locationFilter, cohortFilter, debouncedSearch, page, limit],
@@ -295,6 +308,39 @@ export function Nominations() {
   ];
 
   const personLabel = kind === 'trainee' ? 'Trainee' : 'Mentor';
+  const selectedIds = Object.keys(selectedRowsMap);
+  const selectedRows = Object.values(selectedRowsMap);
+
+  const handleTraineeSelectionChange = (nextIds) => {
+    const visibleMap = new Map((nominees?.items || []).map((item) => [item.id, item]));
+    const nextMap = {};
+    for (const id of nextIds) {
+      const existing = selectedRowsMap[id] || visibleMap.get(id);
+      if (existing) {
+        nextMap[id] = {
+          id: existing.id,
+          name: existing.name,
+          email: existing.email,
+          employeeId: existing.employeeId,
+          cohortId: existing.cohortId || null,
+          cohortName: existing.cohortName || null,
+        };
+      }
+    }
+    setSelectedRowsMap(nextMap);
+  };
+
+  const handleDownloadTemplate = async () => {
+    setIsDownloadingTemplate(true);
+    try {
+      await downloadBulkTemplate(kind);
+      showToast(`${personLabel} bulk upload template downloaded`);
+    } catch (err) {
+      showToast(err.response?.data?.detail || 'Failed to download template', 'error');
+    } finally {
+      setIsDownloadingTemplate(false);
+    }
+  };
 
   const exportNominees = async () => {
     setIsExporting(true);
@@ -390,8 +436,8 @@ export function Nominations() {
 
       {isNomineeTab && (
         <div className="space-y-4">
-          <div className="p-3.5 bg-slate-50/90 rounded-2xl border border-slate-200/90 flex flex-col lg:flex-row lg:items-center gap-3">
-            <div className="relative flex-1">
+          <div className="p-3.5 bg-slate-50/90 rounded-2xl border border-slate-200/90 flex flex-col lg:flex-row lg:flex-wrap lg:items-center gap-3">
+            <div className="relative flex-1 min-w-[220px]">
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 value={search}
@@ -453,12 +499,54 @@ export function Nominations() {
             >
               <UserPlus className="w-4 h-4 text-emerald-600" /> Add {personLabel}
             </button>
+            <button
+              type="button"
+              onClick={handleDownloadTemplate}
+              disabled={isDownloadingTemplate}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <Download className="w-4 h-4 text-slate-600" /> {isDownloadingTemplate ? 'Downloading…' : 'Download Template'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsBulkUploadOpen(true)}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
+            >
+              <Upload className="w-4 h-4" /> Bulk Upload {personLabel}s
+            </button>
           </div>
+
+          {kind === 'trainee' && selectedIds.length > 0 && (
+            <div className="p-3.5 bg-slate-50/90 rounded-2xl border border-slate-200/90 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-bold text-slate-800">
+                  {selectedIds.length} trainee{selectedIds.length === 1 ? '' : 's'} selected
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedRowsMap({})}
+                  className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+                >
+                  Clear selection
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsBulkAssignOpen(true)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
+              >
+                <Users className="w-4 h-4" /> Bulk Assign to Cohort
+              </button>
+            </div>
+          )}
 
           <DataTable
             columns={nomineeColumns}
             rows={nominees?.items || []}
             loading={nomineesLoading}
+            selectable={kind === 'trainee'}
+            selectedIds={selectedIds}
+            onSelectionChange={handleTraineeSelectionChange}
             emptyMessage={
               debouncedSearch || nominatorFilter || locationFilter || cohortFilter || allocation !== 'all'
                 ? `No ${kind}s match these filters.`
@@ -631,6 +719,27 @@ export function Nominations() {
           </div>
         )}
       </Modal>
+
+      <BulkUploadModal
+        kind={kind}
+        role="admin"
+        isOpen={isBulkUploadOpen}
+        onClose={() => setIsBulkUploadOpen(false)}
+        onImported={() => {
+          queryClient.invalidateQueries({ queryKey: ['adminNominees'] });
+          queryClient.invalidateQueries({ queryKey: ['nomineePool'] });
+        }}
+      />
+
+      <BulkAssignCohortModal
+        isOpen={isBulkAssignOpen}
+        onClose={() => setIsBulkAssignOpen(false)}
+        selectedRows={selectedRows}
+        onDone={() => {
+          setIsBulkAssignOpen(false);
+          setSelectedRowsMap({});
+        }}
+      />
     </div>
   );
 }

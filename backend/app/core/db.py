@@ -91,5 +91,16 @@ async def init_indexes():
         unique=True
     )
 
+    # Bulk uploads: TTL expires unconfirmed "previewed" uploads after 1 hour (expiresAt)
+    await db.bulkUploads.create_index(
+        [("expiresAt", pymongo.ASCENDING)],
+        expireAfterSeconds=0,
+        partialFilterExpression={"status": "previewed"},
+    )
+    await db.bulkUploads.create_index([("uploadedBy", pymongo.ASCENDING), ("createdAt", pymongo.DESCENDING)])
+
+    # Cohort bulk assignments audit
+    await db.cohortBulkAssignments.create_index([("cohortId", pymongo.ASCENDING), ("createdAt", pymongo.DESCENDING)])
+
 def get_database() -> AsyncIOMotorDatabase:
     return db_instance.db

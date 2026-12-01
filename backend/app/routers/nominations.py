@@ -174,7 +174,7 @@ async def allocate_trainees_to_cohort(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
-    return await NominationService.allocate_to_cohort(db, "trainee", cohort_id, data.ids)
+    return await NominationService.allocate_to_cohort(db, "trainee", cohort_id, data.ids, actor=current_user)
 
 
 @router.post("/cohorts/{cohort_id}/mentors", response_model=MentorNomineeResponse)
