@@ -195,7 +195,7 @@ export function Nominations() {
     },
     {
       key: 'actions', header: 'Manage', className: 'w-[12%]', headerClassName: 'w-[12%]',
-      render: (row) => <div className="flex flex-col items-start"><button type="button" onClick={() => setDetailsNominee(row)} aria-label={`Edit details of ${row.name}`} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50"><Pencil className="h-3.5 w-3.5" />Edit details</button><button type="button" onClick={() => openAssignmentEditor(row)} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50"><Pencil className="h-3.5 w-3.5" />Edit cohorts</button></div>,
+      render: (row) => <div className="flex flex-col items-start"><button type="button" onClick={() => setDetailsNominee(row)} aria-label={`Edit details of ${row.name}`} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50"><Pencil className="h-3.5 w-3.5" />Edit details</button><button type="button" onClick={() => openAssignmentEditor(row)} className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-bold text-indigo-700 hover:text-indigo-900"><Pencil className="h-3.5 w-3.5" />{row.cohortId ? 'Edit cohort' : 'Add to cohort'}</button></div>,
     },
   ] : [
     { key: 'name', header: 'Trainee', render: (row) => <PersonCell primary={row.name} secondary={row.email} /> },
