@@ -193,7 +193,6 @@ async def submit_trainee_evaluation(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_mentor)
 ):
-    await require_resource_open(db, "trainees", trainee_id)
     """Create or update the assigned mentor's leadership evaluation for a trainee."""
     return await EvaluationService.submit(db, trainee_id, cohort_id, req, current_user)
 

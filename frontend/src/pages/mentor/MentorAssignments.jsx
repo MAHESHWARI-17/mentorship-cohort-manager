@@ -1,6 +1,4 @@
-import { blockReadOnly } from "../../components/ReadOnlyGuard";
-import MicrosoftDrafts from "../../components/MicrosoftDrafts";
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowLeft, CalendarClock, ClipboardList, Plus, Trash2 } from 'lucide-react';
@@ -18,10 +16,6 @@ const localDateTimeValue = (date) => {
 const displayDate = (value) => value ? new Date(value).toLocaleString() : 'No deadline';
 
 export default function MentorAssignments() {
-  const [prepareOutlook,setPrepareOutlook]=useState(false);
-  const [preparedId,setPreparedId]=useState(null);
-  const [outlookDraftUrl,setOutlookDraftUrl]=useState('');
-  const outlookPopupRef = useRef(null);
   const [params, setParams] = useSearchParams();
   const cohortId = params.get('cohortId') || '';
   const [batchId, setBatchId] = useState(params.get('batchId') || '');
@@ -69,48 +63,19 @@ export default function MentorAssignments() {
   const trainees = useMemo(() => batchDetails?.trainees || [], [batchDetails]);
 
   const createMutation = useMutation({
-    mutationFn: async () => {
-      const created = await api.post('/batch-assignments', {
-        batchId,
-        title: form.title.trim(),
-        instructions: form.instructions.trim(),
-        dueAt: new Date(form.dueAt).toISOString(),
-      });
-      if (!prepareOutlook) return { created };
-      try {
-        const prepared = await api.post(`/integrations/prepare/assignment/${created.data.id}`);
-        const draft = Array.isArray(prepared.data) ? prepared.data[0] : prepared.data;
-        return { created, draft };
-      } catch (emailError) {
-        // Assignment creation must remain successful even if draft preparation
-        // fails; the mentor can retry from the assignment card.
-        return { created, emailError };
-      }
-    },
-    onSuccess: async ({ created, draft, emailError }) => {
-      if (draft?.url) {
-        setOutlookDraftUrl(draft.url);
-        if (outlookPopupRef.current && !outlookPopupRef.current.closed) {
-          outlookPopupRef.current.location.href = draft.url;
-        }
-        showToast('Assignment created. Review the prefilled Outlook email and click Send manually.', 'success');
-      } else if (emailError) {
-        if (outlookPopupRef.current && !outlookPopupRef.current.closed) outlookPopupRef.current.close();
-        showToast(emailError.response?.data?.detail || 'Assignment created, but Outlook draft preparation failed. You can retry.', 'error');
-      } else {
-        showToast('Assignment created', 'success');
-      }
-      outlookPopupRef.current = null;
-      setPrepareOutlook(false);
+    mutationFn: async () => api.post('/batch-assignments', {
+      batchId,
+      title: form.title.trim(),
+      instructions: form.instructions.trim(),
+      dueAt: new Date(form.dueAt).toISOString(),
+    }),
+    onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ['mentorBatchAssignments', batchId] });
+      showToast('Assignment created', 'success');
       setIsCreateOpen(false);
       setForm({ title: '', instructions: '', dueAt: '' });
     },
-    onError: (err) => {
-      if (outlookPopupRef.current && !outlookPopupRef.current.closed) outlookPopupRef.current.close();
-      outlookPopupRef.current = null;
-      showToast(err.response?.data?.detail || 'Could not create assignment', 'error');
-    },
+    onError: (err) => showToast(err.response?.data?.detail || 'Could not create assignment', 'error'),
   });
 
   const deleteMutation = useMutation({
@@ -175,8 +140,7 @@ export default function MentorAssignments() {
   const minDeadline = localDateTimeValue(new Date());
 
   return (
-    <main className="mx-auto max-w-6xl px-4 py-5 sm:px-6 lg:px-8" onClickCapture={e => { if (activeCohort?.status === "closed") blockReadOnly(e); }} onSubmitCapture={e => { if (activeCohort?.status === "closed") { e.preventDefault(); e.stopPropagation(); } }}>
-      {activeCohort?.status === "closed" && <p>Closed cohort — read-only.</p>}
+    <main className="mx-auto max-w-6xl px-4 py-5 sm:px-6 lg:px-8">
       <Link to={backPath} className="mb-4 inline-flex items-center gap-1.5 text-xs font-semibold text-slate-500 hover:text-slate-900"><ArrowLeft className="h-4 w-4" /> Back to cohort</Link>
       <header className="flex flex-wrap items-end justify-between gap-4 border-b border-slate-200 pb-4">
         <div>
@@ -186,11 +150,10 @@ export default function MentorAssignments() {
         </div>
         <button type="button" onClick={() => setIsCreateOpen(true)} disabled={!batchId} className="inline-flex items-center gap-2 rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-emerald-800 disabled:cursor-not-allowed disabled:opacity-50"><Plus className="h-4 w-4" />Create Assignment</button>
       </header>
-      {outlookDraftUrl && <div className="mt-4 rounded-xl border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-900"><strong>Outlook draft prepared.</strong> If Outlook did not open automatically, <a href={outlookDraftUrl} target="_blank" rel="noreferrer" className="font-bold underline">open the prepared email</a>. Review recipients and content, then click Send in Outlook.</div>}
 
       <section className="mt-5 rounded-2xl border border-slate-200 bg-white p-4 shadow-sm">
         <label htmlFor="assignment-batch" className="block text-xs font-bold uppercase tracking-wide text-slate-500">Select batch</label>
-        <select data-readonly-allow id="assignment-batch" value={batchId} onChange={(event) => { setBatchId(event.target.value); const next = new URLSearchParams(params); if (event.target.value) next.set('batchId', event.target.value); else next.delete('batchId'); setParams(next); setExpandedId(null); }} disabled={batchesLoading || batches.length === 0} className="mt-2 w-full max-w-xl rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100">
+        <select id="assignment-batch" value={batchId} onChange={(event) => { setBatchId(event.target.value); const next = new URLSearchParams(params); if (event.target.value) next.set('batchId', event.target.value); else next.delete('batchId'); setParams(next); setExpandedId(null); }} disabled={batchesLoading || batches.length === 0} className="mt-2 w-full max-w-xl rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-800 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100">
           <option value="">{batchesLoading ? 'Loading batches…' : batches.length ? 'Choose a batch' : 'No batches in this cohort'}</option>
           {batches.map((batch) => <option key={batch.id} value={batch.id}>{batch.name} · {batch.traineeCount} trainees</option>)}
         </select>
@@ -218,9 +181,6 @@ export default function MentorAssignments() {
                     <button type="button" onClick={() => setExpandedId(expandedId === assignment.id ? null : assignment.id)} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50">{expandedId === assignment.id ? 'Hide scores' : 'Score trainees'}</button>
                     <button type="button" disabled={deleteMutation.isPending} onClick={() => { if (window.confirm(`Delete “${assignment.title}” and its scores?`)) deleteMutation.mutate(assignment.id); }} className="rounded-lg p-2 text-slate-400 hover:bg-rose-50 hover:text-rose-700" title="Delete assignment"><Trash2 className="h-4 w-4" /></button>
                   </div>
-                </div>
-                <div className="px-4 pb-4 sm:px-5">
-                <MicrosoftDrafts kind="assignment" id={assignment.id} auto={preparedId===assignment.id} />
                 </div>
                 {expandedId === assignment.id && (
                   <div className="border-t border-slate-100 bg-slate-50/70 p-4 sm:p-5">
@@ -252,14 +212,12 @@ export default function MentorAssignments() {
       </section>
 
       <Modal isOpen={isCreateOpen} onClose={() => setIsCreateOpen(false)} title="Create Batch Assignment" maxWidth="max-w-xl">
-        <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); setOutlookDraftUrl(''); if (prepareOutlook) { outlookPopupRef.current = window.open('about:blank', '_blank'); if (outlookPopupRef.current) outlookPopupRef.current.document.title = 'Preparing Outlook email…'; } createMutation.mutate(); }}>
+        <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); createMutation.mutate(); }}>
           <div className="rounded-xl bg-slate-50 px-3 py-2 text-xs text-slate-600">Batch: <strong className="text-slate-800">{selectedBatch?.name || 'Select a batch'}</strong> · Maximum score: <strong className="text-slate-800">10 points</strong></div>
           <label className="block text-xs font-bold text-slate-700">Assignment title<input required maxLength={160} value={form.title} onChange={(event) => setForm((prev) => ({ ...prev, title: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100" placeholder="e.g. Build a REST API" /></label>
           <label className="block text-xs font-bold text-slate-700">Instructions<textarea required maxLength={10000} rows={5} value={form.instructions} onChange={(event) => setForm((prev) => ({ ...prev, instructions: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100" placeholder="Describe the task and what trainees should deliver." /></label>
           <label className="block text-xs font-bold text-slate-700">Deadline<input required type="datetime-local" min={minDeadline} value={form.dueAt} onChange={(event) => setForm((prev) => ({ ...prev, dueAt: event.target.value }))} className="mt-1.5 w-full rounded-xl border border-slate-200 px-3 py-2.5 text-sm font-normal focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100" /></label>
-          <label className="flex items-start gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3 text-sm"><input type="checkbox" className="mt-0.5" checked={prepareOutlook} onChange={e=>setPrepareOutlook(e.target.checked)} /><span><strong className="block text-slate-800">Prepare Outlook email notification</strong><span className="text-xs text-slate-500">After the assignment is created, Outlook opens with this batch's eligible trainee email addresses, assignment title and details prefilled. Review the message and click Send yourself.</span></span></label>
-          {outlookDraftUrl && <a href={outlookDraftUrl} target="_blank" rel="noreferrer" className="inline-flex text-sm font-semibold text-emerald-700 underline">Open prepared Outlook email</a>}
-<div className="flex justify-end gap-2 border-t border-slate-100 pt-4"><button type="button" onClick={() => setIsCreateOpen(false)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700">Cancel</button><button type="submit" disabled={createMutation.isPending} className="rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">{createMutation.isPending ? 'Creating…' : 'Create Assignment'}</button></div>
+          <div className="flex justify-end gap-2 border-t border-slate-100 pt-4"><button type="button" onClick={() => setIsCreateOpen(false)} className="rounded-xl border border-slate-200 px-4 py-2.5 text-sm font-semibold text-slate-700">Cancel</button><button type="submit" disabled={createMutation.isPending} className="rounded-xl bg-emerald-700 px-4 py-2.5 text-sm font-bold text-white disabled:opacity-50">{createMutation.isPending ? 'Creating…' : 'Create Assignment'}</button></div>
         </form>
       </Modal>
     </main>

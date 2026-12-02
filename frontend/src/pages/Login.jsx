@@ -114,6 +114,43 @@ export function Login() {
               </button>
             </form>
 
+            {/* Quick Demo Logins: Admin and Mentor Only */}
+            <div className="mt-8 pt-6 border-t border-slate-100">
+              <p className="text-xs font-bold text-slate-400 uppercase tracking-wider mb-3 text-center">
+                Quick Demo Switcher
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <button
+                  type="button"
+                  onClick={() => handleQuickLogin('admin@example.com', 'Admin@123')}
+                  className="p-3 rounded-xl border border-slate-200 hover:border-indigo-400 hover:bg-indigo-50/50 flex flex-col items-center gap-1.5 text-center transition-all group"
+                >
+                  <Shield className="w-5 h-5 text-indigo-600 group-hover:scale-110 transition-transform" />
+                  <span className="text-xs font-bold text-slate-800">Admin</span>
+                  <span className="text-[10px] text-slate-400">admin@example.com</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleQuickLogin('sarah.jenkins@mphasis.com', 'Mentor@123')}
+                  className="p-3 rounded-xl border border-slate-200 hover:border-blue-400 hover:bg-blue-50/50 flex flex-col items-center gap-1.5 text-center transition-all group"
+                >
+                  <Award className="w-5 h-5 text-blue-600 group-hover:scale-110 transition-transform" />
+                  <span className="text-xs font-bold text-slate-800">Mentor</span>
+                  <span className="text-[10px] text-slate-400">sarah.jenkins@mphasis.com</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleQuickLogin('nominator@mphasis.com', 'Nominator@123')}
+                  className="p-3 rounded-xl border border-slate-200 hover:border-purple-400 hover:bg-purple-50/50 flex flex-col items-center gap-1.5 text-center transition-all group"
+                >
+                  <Users className="w-5 h-5 text-purple-600 group-hover:scale-110 transition-transform" />
+                  <span className="text-xs font-bold text-slate-800">Nominator</span>
+                  <span className="text-[10px] text-slate-400">nominator@mphasis.com</span>
+                </button>
+              </div>
+            </div>
           </CardBody>
         </Card>
       </div>

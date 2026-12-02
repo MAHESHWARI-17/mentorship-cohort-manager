@@ -178,7 +178,6 @@ async def allocate_trainees_to_cohort(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
-    await require_open(db, cohort_id)
     return await NominationService.allocate_to_cohort(db, "trainee", cohort_id, data.ids, actor=current_user)
 
 

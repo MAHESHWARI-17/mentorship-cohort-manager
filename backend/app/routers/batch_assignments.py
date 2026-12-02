@@ -1,4 +1,3 @@
-from app.core.readonly import require_open, require_resource_open
 from datetime import datetime, timezone
 from urllib.parse import quote
 
@@ -148,7 +147,6 @@ async def create_batch_assignment(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_mentor),
 ):
-    await require_resource_open(db, "batches", data.batchId)
     batch = await _owned_batch(db, data.batchId, current_user)
     due_at = data.dueAt
     if due_at.tzinfo is None:
@@ -170,8 +168,6 @@ async def create_batch_assignment(
         "updatedAt": now,
     }
     result = await db.batchAssignments.insert_one(document)
-    from app.integrations.service import provision
-    await provision(db, cohort=document["cohortId"], mentor=document["mentorId"], batch=document["batchId"], assignment=result.inserted_id)
     document["id"] = str(result.inserted_id)
     document.pop("_id", None)
     return document
@@ -185,8 +181,6 @@ async def grade_batch_assignment(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_mentor),
 ):
-    await require_resource_open(db, "trainees", trainee_id)
-    await require_resource_open(db, "batchAssignments", assignment_id)
     try:
         assignment = await db.batchAssignments.find_one({"_id": ObjectId(assignment_id)})
         trainee_oid = ObjectId(trainee_id)
@@ -216,8 +210,6 @@ async def upload_assignment_file(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_mentor),
 ):
-    await require_resource_open(db, "trainees", trainee_id)
-    await require_resource_open(db, "batchAssignments", assignment_id)
     try:
         assignment = await db.batchAssignments.find_one({"_id": ObjectId(assignment_id)})
         trainee_oid = ObjectId(trainee_id)
@@ -288,8 +280,6 @@ async def remove_assignment_file(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_mentor),
 ):
-    await require_resource_open(db, "trainees", trainee_id)
-    await require_resource_open(db, "batchAssignments", assignment_id)
     try:
         assignment = await db.batchAssignments.find_one({"_id": ObjectId(assignment_id)})
     except Exception:
@@ -311,7 +301,6 @@ async def delete_batch_assignment(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_mentor),
 ):
-    await require_resource_open(db, "batchAssignments", assignment_id)
     try:
         assignment = await db.batchAssignments.find_one({"_id": ObjectId(assignment_id)})
     except Exception:
