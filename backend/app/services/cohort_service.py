@@ -27,6 +27,13 @@ class CohortService:
         batches = await db.batches.find(cohort_query, {"_id": 1}).to_list(None)
 
         batch_oids = [batch["_id"] for batch in batches]
+        assignment_refs = await db.batchAssignments.find(
+            {"cohortId": {"$in": [cohort_id, str(cohort_oid)]}}, {"_id": 1}
+        ).to_list(None)
+        assignment_ids = [str(assignment["_id"]) for assignment in assignment_refs]
+        if assignment_ids:
+            await db.batchAssignmentFiles.delete_many({"assignmentId": {"$in": assignment_ids}})
+            await db.batchAssignments.delete_many({"_id": {"$in": [item["_id"] for item in assignment_refs]}})
         sessions = await db.sessions.find({"batchId": {"$in": batch_oids}}, {"_id": 1}).to_list(None) if batch_oids else []
         session_oids = [session["_id"] for session in sessions]
         if session_oids:
@@ -39,6 +46,7 @@ class CohortService:
             related_queries.append({"traineeId": {"$in": trainee_refs}})
         await db.progress.delete_many({"$or": related_queries})
         await db.feedbackResponses.delete_many({"$or": related_queries})
+        await db.mentorEvaluations.delete_many({"$or": related_queries})
         if batch_oids:
             await db.batches.delete_many({"_id": {"$in": batch_oids}})
 
@@ -201,7 +209,7 @@ class CohortService:
         query = {"_id": {"$in": [ObjectId(cid) for cid in allowed_cohort_ids if ObjectId.is_valid(cid)]}} if allowed_cohort_ids is not None else {}
 
         skip = (page - 1) * limit
-        cursor = db.cohorts.find(query).sort("createdAt", -1).skip(skip).limit(limit)
+        cursor = db.cohorts.aggregate([{"$match": query}, {"$addFields": {"_closedSort": {"$cond": [{"$eq": ["$status", "closed"]}, 1, 0]}}}, {"$sort": {"_closedSort": 1, "createdAt": -1, "_id": 1}}, {"$skip": skip}, {"$limit": limit}, {"$unset": "_closedSort"}])
         items = []
         async for doc in cursor:
             cohort_id = str(doc["_id"])
@@ -287,7 +295,9 @@ class CohortService:
     async def update_status(db: AsyncIOMotorDatabase, cohort_id: str, new_status: CohortStatus) -> dict:
         cohort = await CohortService.get_cohort_by_id(db, cohort_id)
         
-        if new_status == CohortStatus.ACTIVE:
+        if cohort.get("status") == CohortStatus.CLOSED.value and new_status not in (CohortStatus.ACTIVE, CohortStatus.CLOSED):
+            raise HTTPException(409, "Reopen the closed cohort as active first")
+        if new_status == CohortStatus.ACTIVE and cohort.get("status") != CohortStatus.CLOSED.value:
             if not cohort.get("trainingPlanId") or not cohort.get("feedbackFormId"):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,

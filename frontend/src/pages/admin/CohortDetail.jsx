@@ -1,3 +1,4 @@
+import { blockReadOnly } from "../../components/ReadOnlyGuard";
 import React, { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -15,7 +16,7 @@ import {
   KeyRound, CheckCircle2, Lock, Sparkles, BookOpen, Check,
   ChevronDown, ChevronUp, Edit3, Clock, Plus, Trash2, AlertCircle,
   UserCheck, ShieldCheck, Search, Filter, X, Eye, MessageSquare,
-  ClipboardList, ChevronRight, Star, ExternalLink, Mail, Copy
+  ClipboardList, ChevronRight, Star, ExternalLink, Mail, Copy, GraduationCap, Upload
 } from 'lucide-react';
 
 // The API returns at most 100 rows per page, so walk every page. A cohort or a
@@ -34,6 +35,33 @@ async function fetchAllPages(path) {
   } while (page <= pages);
   return { items, total };
 }
+
+function downloadCsv(filename, columns, rows) {
+  const csvValue = (value) => {
+    let text = value == null ? '' : String(value);
+    if (/^[\s]*[=+@\-]/.test(text)) text = `'${text}`;
+    return `"${text.replaceAll('"', '""')}"`;
+  };
+  const csv = [
+    columns.map(([header]) => csvValue(header)).join(','),
+    ...rows.map((row) => columns.map(([, getValue]) => csvValue(getValue(row))).join(',')),
+  ].join('\r\n');
+  const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
+}
+
+function ExportButton({ onClick }) {
+  return <button type="button" onClick={onClick} className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"><Upload className="h-4 w-4 text-indigo-600" />Export</button>;
+}
+
+const exportDate = (value) => value ? new Date(value).toLocaleDateString() : '—';
 
 export function CohortDetail() {
   const { id: cohortId } = useParams();
@@ -78,6 +106,9 @@ export function CohortDetail() {
   const [selectedTraineeForFeedback, setSelectedTraineeForFeedback] = useState(null);
   const [isTraineeFeedbackModalOpen, setIsTraineeFeedbackModalOpen] = useState(false);
   const [expandedTalentNext, setExpandedTalentNext] = useState(true); // TalentNext section expanded by default
+  const [expandedLeadershipEvaluationId, setExpandedLeadershipEvaluationId] = useState(null);
+  const [leadershipScoreFilter, setLeadershipScoreFilter] = useState('all');
+  const [leadershipRecommendationFilter, setLeadershipRecommendationFilter] = useState('all');
 
   // Form states for adding nominee records
 
@@ -232,6 +263,23 @@ export function CohortDetail() {
       return res.data;
     },
     enabled: isTraineeFeedbackModalOpen && !!selectedTraineeForFeedback?.id,
+  });
+
+  const { data: leadershipEvaluations = [], isLoading: leadershipEvaluationsLoading } = useQuery({
+    queryKey: ['adminLeadershipEvaluations', cohortId],
+    queryFn: async () => (await api.get(`/cohorts/${cohortId}/leadership-evaluations`)).data,
+    enabled: ['leadership', 'mentorship-skills'].includes(activeTab) && !!cohortId,
+  });
+  const filteredLeadershipEvaluations = leadershipEvaluations.filter((evaluation) => {
+    const score = Number(evaluation.scoreSummary?.totalScore ?? 0);
+    const matchesScore = leadershipScoreFilter === 'all'
+      || (leadershipScoreFilter === '90-plus' && score >= 90)
+      || (leadershipScoreFilter === '80-89' && score >= 80 && score < 90)
+      || (leadershipScoreFilter === '70-79' && score >= 70 && score < 80)
+      || (leadershipScoreFilter === 'under-70' && score < 70);
+    const matchesRecommendation = leadershipRecommendationFilter === 'all'
+      || evaluation.recommendation === leadershipRecommendationFilter;
+    return matchesScore && matchesRecommendation;
   });
 
   // Mutations
@@ -535,8 +583,83 @@ export function CohortDetail() {
     return matchesTrainee && matchesMentor;
   });
 
+  const cohortSlug = (cohort?.name || 'cohort').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  const exportRows = (suffix, columns, rows) => {
+    try {
+      downloadCsv(`${cohortSlug}-${suffix}-${new Date().toISOString().slice(0, 10)}.csv`, columns, rows);
+      showToast(`Exported ${rows.length} row${rows.length === 1 ? '' : 's'} to CSV`);
+    } catch {
+      showToast('Could not export this cohort data', 'error');
+    }
+  };
+  const mentorDetailsExportColumns = [
+    ['Cohort', () => cohort?.name],
+    ['Mentor name', (mentor) => mentor.name],
+    ['Employee ID', (mentor) => mentor.employeeId],
+    ['Email', (mentor) => mentor.email],
+    ['Nominated by', (mentor) => mentor.nominatorName || 'Administrator'],
+    ['Assigned trainees', (mentor) => (mentor.assignedTrainees || []).map((trainee) => `${trainee.name} (${trainee.employeeId || 'No employee ID'}; ${trainee.email || ''})`).join('; ')],
+    ['Active trainees', (mentor) => (mentor.assignedTrainees || []).filter((trainee) => trainee.status !== 'dropped_out').length],
+    ['Dropped trainees', (mentor) => (mentor.assignedTrainees || []).filter((trainee) => trainee.status === 'dropped_out').length],
+    ['Batches', (mentor) => (cohortSessionOverview.find((group) => String(group.mentorId) === String(mentor.userId))?.batches || []).length],
+    ['Sessions', (mentor) => (cohortSessionOverview.find((group) => String(group.mentorId) === String(mentor.userId))?.batches || []).reduce((count, batch) => count + (batch.sessions?.length || 0), 0)],
+    ['Global account', (mentor) => mentor.isActive === false || mentor.isAccountActive === false ? 'Inactive' : 'Active'],
+    ['Cohort access', (mentor) => mentor.isCohortAccessActive === false ? 'Inactive' : 'Active'],
+  ];
+  const assignmentExportColumns = [
+    ['Cohort', () => cohort?.name],
+    ['Trainee name', (trainee) => trainee.name],
+    ['Employee ID', (trainee) => trainee.employeeId],
+    ['Email', (trainee) => trainee.email],
+    ['Department', (trainee) => trainee.department],
+    ['Location', (trainee) => trainee.location],
+    ['Time zone', (trainee) => trainee.timezone],
+    ['Progress (%)', (trainee) => trainee.percentComplete ?? 0],
+    ['Status', (trainee) => trainee.status === 'dropped_out' ? 'Dropped out' : 'Active'],
+    ['Assigned mentor', (trainee) => assignmentMentors.find((mentor) => String(mentor.id) === String(trainee.mentorId))?.name || 'Unassigned'],
+    ['Mentor employee ID', (trainee) => assignmentMentors.find((mentor) => String(mentor.id) === String(trainee.mentorId))?.employeeId],
+    ['Mentor email', (trainee) => assignmentMentors.find((mentor) => String(mentor.id) === String(trainee.mentorId))?.email],
+  ];
+  const recommendationLabel = (value) => ({ ready_now: 'Ready now', ready_with_coaching: 'Ready with coaching', not_yet_ready: 'Not yet ready' }[value] || value || '—');
+  const leadershipExportColumns = [
+    ['Cohort', () => cohort?.name],
+    ['Trainee name', (evaluation) => evaluation.traineeName],
+    ['Trainee employee ID', (evaluation) => evaluation.traineeEmployeeId],
+    ['Mentor name', (evaluation) => evaluation.mentorName],
+    ['Mentor email', (evaluation) => evaluation.mentorEmail],
+    ['Attendance rate (%)', (evaluation) => evaluation.attendance?.attendanceRate ?? 0],
+    ['Sessions attended', (evaluation) => evaluation.attendance?.sessionsAttended ?? 0],
+    ['Sessions marked', (evaluation) => evaluation.attendance?.sessionsMarked ?? 0],
+    ['Competency average (/5)', (evaluation) => evaluation.competencyAverage ?? 0],
+    ['Competency points (/60)', (evaluation) => evaluation.scoreSummary?.competencyPoints ?? 0],
+    ['Competency scores', (evaluation) => Object.entries(evaluation.competencyScores || {}).map(([name, score]) => `${name}: ${score}/5`).join('; ')],
+    ['Behavior average (/5)', (evaluation) => evaluation.behaviorAverage ?? 0],
+    ['Behavior points (/30)', (evaluation) => evaluation.scoreSummary?.behaviorPoints ?? 0],
+    ['Behavior scores', (evaluation) => Object.entries(evaluation.behaviorScores || {}).map(([name, score]) => `${name}: ${score}/5`).join('; ')],
+    ['Attendance points (/10)', (evaluation) => evaluation.scoreSummary?.attendancePoints ?? 0],
+    ['Total score (/100)', (evaluation) => evaluation.scoreSummary?.totalScore ?? 0],
+    ['Recommendation', (evaluation) => recommendationLabel(evaluation.recommendation)],
+    ['Mentorship skills recognized', (evaluation) => evaluation.mentorshipSkill ? 'Yes' : 'No'],
+    ['Strengths', (evaluation) => evaluation.strengths],
+    ['Growth areas', (evaluation) => evaluation.growthAreas],
+    ['Submitted', (evaluation) => exportDate(evaluation.submittedAt)],
+    ['Last updated', (evaluation) => evaluation.updatedAt ? new Date(evaluation.updatedAt).toLocaleString() : '—'],
+  ];
+  const mentorshipSkillsRows = leadershipEvaluations.filter((evaluation) => evaluation.mentorshipSkill && evaluation.recommendation === 'ready_now');
+  const mentorshipSkillsExportColumns = [
+    ['Cohort', () => cohort?.name],
+    ['Trainee name', (evaluation) => evaluation.traineeName],
+    ['Trainee employee ID', (evaluation) => evaluation.traineeEmployeeId],
+    ['Mentor name', (evaluation) => evaluation.mentorName],
+    ['Mentor email', (evaluation) => evaluation.mentorEmail],
+    ['Evaluation score (/100)', (evaluation) => evaluation.scoreSummary?.totalScore ?? 0],
+    ['Attendance rate (%)', (evaluation) => evaluation.attendance?.attendanceRate ?? 0],
+    ['Recommendation', (evaluation) => recommendationLabel(evaluation.recommendation)],
+    ['Recognized on', (evaluation) => exportDate(evaluation.submittedAt)],
+  ];
+
   return (
-    <div className="space-y-8">
+    <div className="space-y-8" onClickCapture={e => { if (isLocked) blockReadOnly(e); }} onSubmitCapture={e => { if (isLocked) { e.preventDefault(); e.stopPropagation(); } }}>
       {/* Back button & Breadcrumb */}
       <div>
         <Link
@@ -574,19 +697,19 @@ export function CohortDetail() {
 
               {/* Status & Timeline Controls */}
               <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-                {cohort.status === 'draft' && (
+                {(cohort.status === 'draft' || isLocked) && (
                   <button
-                    onClick={() => statusMutation.mutate('active')}
+                    data-readonly-allow onClick={() => { if (!isLocked || window.confirm('Reopen this cohort and restore editing?')) statusMutation.mutate('active'); }}
                     disabled={statusMutation.isPending}
                     className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-sm flex items-center gap-1.5 transition-all"
                   >
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>Activate Cohort</span>
+                    <span>{isLocked ? "Reopen Cohort" : "Activate Cohort"}</span>
                   </button>
                 )}
                 {cohort.status === 'active' && (
                   <button
-                    onClick={() => statusMutation.mutate('closed')}
+                    onClick={() => { if (window.confirm('Close this cohort? It will become read-only. You can reopen it later.')) statusMutation.mutate('closed'); }}
                     disabled={statusMutation.isPending}
                     className="px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold rounded-xl shadow-sm flex items-center gap-1.5 transition-all"
                   >
@@ -600,6 +723,7 @@ export function CohortDetail() {
         </section>
       </div>
 
+      {isLocked && <p className="rounded bg-slate-100 p-3 text-sm">Closed cohort — read-only. Reopen to make changes.</p>}
       {/* Tabs Bar */}
       <div className="flex items-center gap-2 border-b border-slate-200">
         {[
@@ -607,12 +731,15 @@ export function CohortDetail() {
           { key: 'nominations', label: `Mentor Details`, icon: Users },
           { key: 'assignments', label: `Assign Mentors (${cohort.assignedTraineeCount || 0}/${cohort.traineeCount || 0})`, icon: Award },
           { key: 'talentnext', label: `TalentNext (${cohort?.talentnextCourses?.length || 0})`, icon: Sparkles },
+          { key: 'leadership', label: 'Leadership', icon: ClipboardList },
+          { key: 'mentorship-skills', label: 'Mentorship Skills', icon: GraduationCap },
         ].map((tab) => {
           const Icon = tab.icon;
           const isSelected = activeTab === tab.key;
           return (
             <button
               key={tab.key}
+              data-readonly-allow
               onClick={() => setActiveTab(tab.key)}
               className={`pb-3 px-4 text-xs font-bold flex items-center gap-2 border-b-2 transition-all ${
                 isSelected
@@ -818,15 +945,18 @@ export function CohortDetail() {
               <h3 className="text-base font-bold text-slate-800">Mentors & Assigned Trainees</h3>
               <p className="text-xs text-slate-500">Mentors in this cohort. Add more from the nominations list.</p>
             </div>
-            <button
-              type="button"
-              onClick={() => setIsAllocateMentorsOpen(true)}
-              disabled={isLocked}
-              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
-            >
-              <UserPlus className="w-4 h-4" />
-              <span>Add Mentors from Nominations</span>
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              <ExportButton onClick={() => exportRows('mentor-details', mentorDetailsExportColumns, filteredMentors)} />
+              <button
+                type="button"
+                onClick={() => setIsAllocateMentorsOpen(true)}
+                disabled={isLocked}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>Add Mentors from Nominations</span>
+              </button>
+            </div>
           </div>
 
           {/* Search & Filter Bar */}
@@ -1271,15 +1401,18 @@ export function CohortDetail() {
                 The system creates or updates the trainee's progress tracking automatically.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => setIsAllocateTraineesOpen(true)}
-              disabled={isLocked}
-              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
-            >
-              <UserPlus className="w-4 h-4" />
-              <span>Add Trainees from Nominations</span>
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              <ExportButton onClick={() => exportRows('assigned-trainees', assignmentExportColumns, filteredAssignmentTrainees)} />
+              <button
+                type="button"
+                onClick={() => setIsAllocateTraineesOpen(true)}
+                disabled={isLocked}
+                className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
+              >
+                <UserPlus className="w-4 h-4" />
+                <span>Add Trainees from Nominations</span>
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 gap-3 rounded-xl border border-slate-200 bg-slate-50 p-3 md:grid-cols-[minmax(220px,1fr)_minmax(220px,1fr)_220px]">
@@ -1481,6 +1614,147 @@ export function CohortDetail() {
               />
             )}
           </div>
+        </div>
+      )}
+
+      {activeTab === 'leadership' && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">Leadership Evaluations</h2>
+              <p className="mt-1 text-sm text-slate-500">Review mentor evaluations, attendance, ratings, written feedback, and recommendations for this cohort.</p>
+            </div>
+            <ExportButton onClick={() => exportRows('leadership-evaluations', leadershipExportColumns, filteredLeadershipEvaluations)} />
+          </div>
+          {leadershipEvaluationsLoading ? (
+            <div className="rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-500">Loading cohort evaluations…</div>
+          ) : leadershipEvaluations.length === 0 ? (
+            <EmptyState icon={ClipboardList} title="No leadership evaluations yet" description="Evaluations submitted by mentors will appear here with their full scores and feedback." />
+          ) : (
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="flex flex-col gap-3 border-b border-slate-100 bg-white p-4 sm:flex-row sm:items-end">
+                <label className="block flex-1 text-xs font-semibold text-slate-600">
+                  Score
+                  <select
+                    value={leadershipScoreFilter}
+                    onChange={(event) => setLeadershipScoreFilter(event.target.value)}
+                    className="mt-1.5 block w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-800 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100 sm:max-w-xs"
+                  >
+                    <option value="all">All scores</option>
+                    <option value="90-plus">90–100</option>
+                    <option value="80-89">80–89</option>
+                    <option value="70-79">70–79</option>
+                    <option value="under-70">Below 70</option>
+                  </select>
+                </label>
+                <label className="block flex-1 text-xs font-semibold text-slate-600">
+                  Recommendation
+                  <select
+                    value={leadershipRecommendationFilter}
+                    onChange={(event) => setLeadershipRecommendationFilter(event.target.value)}
+                    className="mt-1.5 block w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-normal text-slate-800 focus:border-emerald-500 focus:outline-none focus:ring-2 focus:ring-emerald-100 sm:max-w-xs"
+                  >
+                    <option value="all">All recommendations</option>
+                    <option value="ready_now">Ready now</option>
+                    <option value="ready_with_coaching">Ready with coaching</option>
+                    <option value="not_yet_ready">Not yet ready</option>
+                  </select>
+                </label>
+                <p className="text-xs text-slate-500 sm:ml-auto sm:pb-2">Showing {filteredLeadershipEvaluations.length} of {leadershipEvaluations.length}</p>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-xs font-bold uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Trainee</th><th className="px-4 py-3">Mentor</th><th className="px-4 py-3">Attendance</th><th className="px-4 py-3">Score</th><th className="px-4 py-3">Recommendation</th><th className="px-4 py-3">Submitted</th><th className="px-4 py-3 text-right">Details</th></tr></thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {filteredLeadershipEvaluations.length === 0 ? (
+                      <tr><td colSpan="7" className="px-4 py-10 text-center text-sm text-slate-500">No evaluations match these filters.</td></tr>
+                    ) : filteredLeadershipEvaluations.map((evaluation) => {
+                      const expanded = expandedLeadershipEvaluationId === evaluation.id;
+                      const recommendation = { ready_now: 'Ready now', ready_with_coaching: 'Ready with coaching', not_yet_ready: 'Not yet ready' }[evaluation.recommendation] || evaluation.recommendation;
+                      const competencyNames = { problemDiscovery: 'Problem Discovery', ownership: 'Ownership', solutionQuality: 'Solution Quality', communication: 'Communication', leadershipDefense: 'Leadership Defense' };
+                      const behaviorNames = { customerObsession: 'Customer Obsession', biasForAction: 'Bias for Action', ownership: 'Ownership', systemsThinking: 'Systems Thinking', learningAgility: 'Learning Agility', executivePresence: 'Executive Presence' };
+                      return (
+                        <React.Fragment key={evaluation.id}>
+                          <tr className="hover:bg-slate-50/70">
+                            <td className="px-4 py-3"><div className="font-semibold text-slate-900">{evaluation.traineeName}</div><div className="text-xs text-slate-500">{evaluation.traineeEmployeeId}</div></td>
+                            <td className="px-4 py-3"><div className="font-medium text-slate-800">{evaluation.mentorName}</div><div className="text-xs text-slate-500">{evaluation.mentorEmail}</div></td>
+                            <td className="px-4 py-3">{evaluation.attendance?.attendanceRate ?? 0}% <span className="text-xs text-slate-500">({evaluation.attendance?.sessionsAttended ?? 0}/{evaluation.attendance?.sessionsMarked ?? 0})</span></td>
+                            <td className="px-4 py-3 font-bold text-emerald-800">{evaluation.scoreSummary?.totalScore ?? 0} / 100</td>
+                            <td className="px-4 py-3">{recommendation}</td>
+                            <td className="px-4 py-3 text-slate-600">{evaluation.submittedAt ? new Date(evaluation.submittedAt).toLocaleDateString() : '—'}</td>
+                            <td className="px-4 py-3 text-right"><button type="button" onClick={() => setExpandedLeadershipEvaluationId(expanded ? null : evaluation.id)} className="font-semibold text-indigo-700 hover:text-indigo-900">{expanded ? 'Hide' : 'View'} details</button></td>
+                          </tr>
+                          {expanded && (
+                            <tr className="bg-slate-50/70"><td colSpan="7" className="px-4 py-5">
+                              <div className="grid gap-5 lg:grid-cols-2">
+                                <section className="rounded-xl border border-slate-200 bg-white p-4">
+                                  <h3 className="mb-3 text-sm font-bold text-slate-900">Core Competencies <span className="ml-1 text-xs font-medium text-slate-500">avg {evaluation.competencyAverage}/5 · {evaluation.scoreSummary?.competencyPoints}/60 points</span></h3>
+                                  <div className="space-y-2">{Object.entries(evaluation.competencyScores || {}).map(([key, score]) => <div key={key} className="flex justify-between gap-3 border-b border-slate-100 pb-2 text-sm last:border-0"><span className="text-slate-700">{competencyNames[key] || key}</span><span className="font-bold text-slate-900">{score} / 5</span></div>)}</div>
+                                </section>
+                                <section className="rounded-xl border border-slate-200 bg-white p-4">
+                                  <h3 className="mb-3 text-sm font-bold text-slate-900">Leadership Behaviors <span className="ml-1 text-xs font-medium text-slate-500">avg {evaluation.behaviorAverage}/5 · {evaluation.scoreSummary?.behaviorPoints}/30 points</span></h3>
+                                  <div className="space-y-2">{Object.entries(evaluation.behaviorScores || {}).map(([key, score]) => <div key={key} className="flex justify-between gap-3 border-b border-slate-100 pb-2 text-sm last:border-0"><span className="text-slate-700">{behaviorNames[key] || key}</span><span className="font-bold text-slate-900">{score} / 5</span></div>)}</div>
+                                </section>
+                                <section className="rounded-xl border border-slate-200 bg-white p-4">
+                                  <h3 className="mb-2 text-sm font-bold text-slate-900">Attendance</h3>
+                                  <p className="text-sm text-slate-700">{evaluation.attendance?.sessionsAttended ?? 0} attended (present or late) out of {evaluation.attendance?.sessionsMarked ?? 0} marked completed sessions. Attendance score: <strong>{evaluation.scoreSummary?.attendancePoints ?? 0} / 10</strong>.</p>
+                                </section>
+                                <section className="rounded-xl border border-slate-200 bg-white p-4">
+                                  <h3 className="mb-2 text-sm font-bold text-slate-900">Recommendation & total</h3>
+                                  <p className="text-sm text-slate-700">{recommendation}</p>
+                                  <p className="mt-2 text-lg font-black text-emerald-800">{evaluation.scoreSummary?.totalScore ?? 0} / 100</p>
+                                </section>
+                                <section className="rounded-xl border border-slate-200 bg-white p-4"><h3 className="mb-2 text-sm font-bold text-slate-900">Strengths</h3><p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{evaluation.strengths}</p></section>
+                                <section className="rounded-xl border border-slate-200 bg-white p-4"><h3 className="mb-2 text-sm font-bold text-slate-900">Growth Areas</h3><p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-700">{evaluation.growthAreas}</p></section>
+                              </div>
+                              <p className="mt-3 text-right text-xs text-slate-500">Last updated {evaluation.updatedAt ? new Date(evaluation.updatedAt).toLocaleString() : '—'}</p>
+                            </td></tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+              <div className="border-t border-slate-100 px-4 py-3 text-xs text-slate-500">Score: competency (60 points) + behavior (30 points) + attendance (10 points).</div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === 'mentorship-skills' && (
+        <div className="space-y-5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-bold text-slate-900">Trainees with Mentorship Skills</h2>
+              <p className="mt-1 text-sm text-slate-500">Trainees recommended as ready now and explicitly recognized by their mentor as having mentorship skills.</p>
+            </div>
+            <ExportButton onClick={() => exportRows('mentorship-skills', mentorshipSkillsExportColumns, mentorshipSkillsRows)} />
+          </div>
+          {leadershipEvaluationsLoading ? (
+            <div className="rounded-2xl border border-slate-200 p-10 text-center text-sm text-slate-500">Loading mentorship skills…</div>
+          ) : mentorshipSkillsRows.length === 0 ? (
+            <EmptyState icon={GraduationCap} title="No trainees listed yet" description="When a mentor marks a ready-now trainee as having mentorship skills, the trainee will appear here." />
+          ) : (
+            <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="bg-slate-50 text-xs font-bold uppercase tracking-wide text-slate-500"><tr><th className="px-4 py-3">Trainee</th><th className="px-4 py-3">Mentor</th><th className="px-4 py-3">Evaluation score</th><th className="px-4 py-3">Attendance</th><th className="px-4 py-3">Recognized</th></tr></thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {mentorshipSkillsRows.map((evaluation) => (
+                      <tr key={evaluation.id} className="hover:bg-slate-50/70">
+                        <td className="px-4 py-3"><div className="font-semibold text-slate-900">{evaluation.traineeName}</div><div className="text-xs text-slate-500">{evaluation.traineeEmployeeId}</div></td>
+                        <td className="px-4 py-3"><div className="font-medium text-slate-800">{evaluation.mentorName}</div><div className="text-xs text-slate-500">{evaluation.mentorEmail}</div></td>
+                        <td className="px-4 py-3 font-bold text-emerald-800">{evaluation.scoreSummary?.totalScore ?? 0} / 100</td>
+                        <td className="px-4 py-3">{evaluation.attendance?.attendanceRate ?? 0}%</td>
+                        <td className="px-4 py-3 text-slate-600">{evaluation.submittedAt ? new Date(evaluation.submittedAt).toLocaleDateString() : '—'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
         </div>
       )}
 

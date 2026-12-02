@@ -121,6 +121,23 @@ erDiagram
         object answers
     }
 
+    MENTOR_EVALUATIONS {
+        ObjectId _id PK
+        string traineeId FK
+        string cohortId FK
+        string mentorId FK
+        object competencyScores "5 ratings, 1-5"
+        object behaviorScores "6 ratings, 1-5"
+        object attendance "counts and rate"
+        object scoreSummary "total out of 100"
+        string strengths
+        string growthAreas
+        string recommendation
+        boolean mentorshipSkill "requires ready_now"
+        date submittedAt
+        date updatedAt
+    }
+
     TALENTNEXT_COURSES {
         ObjectId _id PK
         string name
@@ -141,6 +158,30 @@ erDiagram
         string status
         ObjectId_array traineeIds
         string timezone
+    }
+
+    BATCH_ASSIGNMENTS {
+        ObjectId _id PK
+        string batchId FK
+        string cohortId FK
+        string mentorId FK
+        string title
+        string instructions
+        date dueAt
+        number maxScore "10"
+        object grades "traineeId to score out of 10"
+        object files "traineeId to file metadata"
+    }
+
+    BATCH_ASSIGNMENT_FILES {
+        ObjectId _id PK
+        string assignmentId FK
+        string traineeId FK
+        string filename
+        string contentType
+        number size
+        binary fileData
+        date uploadedAt
     }
 
     SESSIONS {
@@ -170,9 +211,15 @@ erDiagram
     MENTORS ||--o{ BATCHES : creates
     BATCHES }o--o{ TRAINEES : "traineeIds membership"
     BATCHES ||--o{ SESSIONS : schedules
+    BATCHES ||--o{ BATCH_ASSIGNMENTS : assigns
+    MENTORS ||--o{ BATCH_ASSIGNMENTS : creates
+    BATCH_ASSIGNMENTS ||--o{ BATCH_ASSIGNMENT_FILES : attaches
     MENTORS ||--o{ SESSIONS : leads
     TRAINEES ||--o{ PROGRESS : tracks
     TRAINEES ||--o{ FEEDBACK_RESPONSES : receives
+    TRAINEES ||--o{ MENTOR_EVALUATIONS : evaluated
+    MENTORS ||--o{ MENTOR_EVALUATIONS : submits
+    COHORTS ||--o{ MENTOR_EVALUATIONS : scopes
     TRAINEES ||--o{ TALENTNEXT_PROGRESS : tracks
     COHORTS ||--o{ TALENTNEXT_PROGRESS : scopes
     TALENTNEXT_COURSES }o--o{ TRAINING_TEMPLATES : "template course assignments"
@@ -188,3 +235,5 @@ erDiagram
 - TalentNext course selections are stored on reusable training templates and copied to cohort training plans when applied.
 - IDs are not fully uniform across older API paths: some references use strings while others use BSON `ObjectId` values.
 - A trainee is limited to one active batch at a time by application logic.
+- Each trainee has at most one leadership evaluation per cohort. Its score combines competencies (60 points), behaviors (30 points), and attendance (10 points); the calculation and attendance rules are documented in [DATABASE_SCHEMA.md](DATABASE_SCHEMA.md).
+- Nominator, mentor, and trainee identities use globally unique seven-digit employee IDs and `@mphasis.com` email addresses.

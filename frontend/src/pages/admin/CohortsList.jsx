@@ -373,14 +373,14 @@ export function CohortsList() {
         />
       ) : (
         <div className="overflow-x-auto border-y border-slate-200">
-          <table className="w-full min-w-[1000px] text-left text-sm">
+          <table className="w-full min-w-[900px] text-left text-sm">
             <thead className="bg-slate-50 text-xs font-semibold uppercase tracking-wide text-slate-500">
               <tr>
                 <th className="px-4 py-3">Cohort</th>
                 <th className="px-4 py-3">Status / timeline</th>
                 <th className="px-4 py-3">Mentors</th>
                 <th className="px-4 py-3">Trainees</th>
-                <th className="px-4 py-3">Assignment</th>
+                <th className="px-4 py-3">Assigned Trainee</th>
                 <th className="px-4 py-3">Progress</th>
                 <th className="px-4 py-3 text-right">Actions</th>
               </tr>
@@ -389,7 +389,6 @@ export function CohortsList() {
               {cohortsData?.items?.map((cohort) => {
                 const totalTrainees = cohort.traineeCount || 0;
                 const activeTrainees = cohort.activeTraineeCount ?? totalTrainees;
-                const assigned = cohort.assignedTraineeCount || 0;
                 const progress = Math.max(0, Math.min(100, Number(cohort.avgProgress) || 0));
                 return (
                   <tr key={cohort.id} className="hover:bg-slate-50/70">
@@ -406,12 +405,12 @@ export function CohortsList() {
                       <span className="tabular-nums">{activeTrainees}</span><span className="text-slate-500"> active / {totalTrainees}</span>
                       {!!cohort.droppedOutTraineeCount && <p className="mt-0.5 text-xs text-rose-700">{cohort.droppedOutTraineeCount} dropped out</p>}
                     </td>
-                    <td className="px-4 py-3 tabular-nums text-slate-700">{assigned} / {activeTrainees}</td>
+                    <td className="px-4 py-3 tabular-nums text-slate-700">{cohort.assignedTraineeCount || 0} / {activeTrainees}</td>
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2"><div className="h-1.5 w-20 overflow-hidden rounded bg-slate-200"><div className="h-full rounded bg-emerald-600" style={{ width: `${progress}%` }} /></div><span className="tabular-nums text-slate-700">{progress}%</span></div>
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
-                      <button onClick={(event) => handleOpenEdit(event, cohort)} className="mr-3 font-medium text-slate-600 hover:text-slate-900">Edit</button>
+                      <button disabled={cohort.status === "closed"} onClick={(event) => handleOpenEdit(event, cohort)} className="mr-3 font-medium text-slate-600 hover:text-slate-900">Edit</button>
                       <Link to={`/admin/cohorts/${cohort.id}`} className="font-semibold text-emerald-700 hover:text-emerald-900">Open cohort →</Link>
                     </td>
                   </tr>

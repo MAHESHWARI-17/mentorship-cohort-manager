@@ -19,6 +19,7 @@ import { TraineeDetail } from './pages/mentor/TraineeDetail';
 import { MentorPlan } from './pages/mentor/MentorPlan';
 import BatchManagement from './pages/mentor/BatchManagement';
 import SessionHistory from './pages/mentor/SessionHistory';
+import MentorAssignments from './pages/mentor/MentorAssignments';
 import NominatorDashboard from './pages/nominator/NominatorDashboard';
 import { Nominations } from './pages/admin/Nominations';
 
@@ -75,6 +76,7 @@ export function App() {
               <Route element={<ProtectedRoute allowedRoles={['mentor']} />}>
                 <Route path="/mentor/batches" element={<BatchManagement />} />
                 <Route path="/mentor/sessions" element={<SessionHistory />} />
+                <Route path="/mentor/assignments" element={<MentorAssignments />} />
               </Route>
 
               {/* Nominator Routes */}

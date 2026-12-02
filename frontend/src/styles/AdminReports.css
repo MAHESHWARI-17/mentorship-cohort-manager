@@ -30,8 +30,15 @@
   }
 
   .report-preview section,
-  .report-preview table,
   .report-preview .rounded-xl {
+    break-inside: avoid;
+  }
+
+  .report-preview table {
+    break-inside: auto;
+  }
+
+  .report-preview tr {
     break-inside: avoid;
   }
 

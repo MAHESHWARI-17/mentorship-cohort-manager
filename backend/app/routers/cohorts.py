@@ -1,3 +1,4 @@
+from app.core.readonly import require_open, require_resource_open
 from fastapi import APIRouter, Depends, Query, HTTPException, status
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
@@ -18,7 +19,10 @@ async def create_cohort(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
-    return await CohortService.create_cohort(db, data, current_user["id"])
+    result = await CohortService.create_cohort(db, data, current_user["id"])
+    from app.integrations.service import provision
+    await provision(db, cohort=result.id if hasattr(result, "id") else result["id"])
+    return result
 
 @router.get("", response_model=PaginatedResponse[CohortResponse])
 async def list_cohorts(
@@ -43,6 +47,23 @@ async def get_cohort(
     await ensure_mentor_cohort_access(db, current_user, cohort_id)
     return await CohortService.get_cohort_by_id(db, cohort_id)
 
+@router.get("/{cohort_id}/leadership-evaluations")
+async def get_cohort_leadership_evaluations(
+    cohort_id: str,
+    db: AsyncIOMotorDatabase = Depends(get_database),
+    current_user: dict = Depends(require_admin)
+):
+    try:
+        cohort_oid = ObjectId(cohort_id)
+    except Exception:
+        raise HTTPException(status_code=404, detail="Cohort not found")
+    if not await db.cohorts.find_one({"_id": cohort_oid}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="Cohort not found")
+    evaluations = await db.mentorEvaluations.find({"cohortId": cohort_id}).sort("submittedAt", -1).to_list(None)
+    for evaluation in evaluations:
+        evaluation["id"] = str(evaluation.pop("_id"))
+    return evaluations
+
 @router.put("/{cohort_id}", response_model=CohortResponse)
 async def update_cohort(
     cohort_id: str,
@@ -50,6 +71,7 @@ async def update_cohort(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
+    await require_open(db, cohort_id)
     return await CohortService.update_cohort(db, cohort_id, data)
 
 @router.delete("/{cohort_id}")
@@ -58,6 +80,7 @@ async def delete_cohort(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
+    await require_open(db, cohort_id)
     await CohortService.delete_cohort(db, cohort_id)
     return {"success": True, "message": "Cohort and its cohort-specific records deleted"}
 
@@ -77,6 +100,7 @@ async def configure_cohort(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
+    await require_open(db, cohort_id)
     return await CohortService.configure_cohort(db, cohort_id, data)
 
 @router.get("/{cohort_id}/plan")
@@ -141,6 +165,7 @@ async def update_cohort_plan(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
+    await require_open(db, cohort_id)
     return await CohortService.update_cohort_plan(db, cohort_id, data)
 
 @router.post("/{cohort_id}/extend-timeline", response_model=CohortResponse)
@@ -150,6 +175,7 @@ async def extend_cohort_timeline(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
+    await require_open(db, cohort_id)
     return await CohortService.extend_timeline(db, cohort_id, data)
 
 @router.put("/{cohort_id}/feedback-form")
@@ -159,5 +185,6 @@ async def update_cohort_feedback_form(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
+    await require_open(db, cohort_id)
     return await CohortService.update_cohort_feedback_form(db, cohort_id, data)
 

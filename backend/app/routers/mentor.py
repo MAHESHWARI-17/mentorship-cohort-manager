@@ -1,3 +1,4 @@
+from app.core.readonly import require_open, require_resource_open
 from fastapi import APIRouter, Depends, HTTPException, status
 from typing import List, Optional
 from bson import ObjectId
@@ -9,6 +10,8 @@ from app.services.progress_service import ProgressService
 from app.services.feedback_service import FeedbackService
 from app.schemas.progress import ProgressUpdateRequest, ProgressResponse, TraineeDropoutRequest
 from app.schemas.feedback import FeedbackSubmitRequest, FeedbackResponseModel
+from app.schemas.evaluation import MentorEvaluationRequest
+from app.services.evaluation_service import EvaluationService
 
 router = APIRouter(prefix="/mentor", tags=["Mentor Operations"])
 
@@ -60,7 +63,7 @@ async def get_my_cohorts(
                 "traineeCount": trainee_count,
                 "batchCount": batch_count,
             })
-    return cohorts
+    return sorted(cohorts, key=lambda c: c.get("status") == "closed")
 
 @router.get("/trainees")
 async def get_my_trainees(
@@ -89,6 +92,7 @@ async def mark_trainee_dropout(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_mentor)
 ):
+    await require_resource_open(db, "trainees", trainee_id)
     """Mark a trainee assigned to this mentor as having dropped out."""
     try:
         trainee = await db.trainees.find_one({"_id": ObjectId(trainee_id)})
@@ -153,6 +157,7 @@ async def update_trainee_progress(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_any_authenticated)
 ):
+    await require_resource_open(db, "trainees", trainee_id)
     return await ProgressService.update_progress(db, trainee_id, req, current_user, cohort_id=cohort_id)
 
 @router.patch("/trainees/{trainee_id}/talentnext/{course_id}")
@@ -164,6 +169,7 @@ async def update_talentnext_course(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_any_authenticated)
 ):
+    await require_resource_open(db, "trainees", trainee_id)
     """Update TalentNext course completion status for a trainee"""
     completed = req.get("completed", False)
     return await ProgressService.update_talentnext_progress(db, trainee_id, course_id, completed, current_user, cohort_id=cohort_id)
@@ -176,7 +182,20 @@ async def submit_trainee_feedback(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_any_authenticated)
 ):
+    await require_resource_open(db, "trainees", trainee_id)
     return await FeedbackService.submit_feedback(db, trainee_id, req, current_user, cohort_id=cohort_id)
+
+@router.put("/trainees/{trainee_id}/evaluation")
+async def submit_trainee_evaluation(
+    trainee_id: str,
+    req: MentorEvaluationRequest,
+    cohort_id: Optional[str] = None,
+    db: AsyncIOMotorDatabase = Depends(get_database),
+    current_user: dict = Depends(require_mentor)
+):
+    await require_resource_open(db, "trainees", trainee_id)
+    """Create or update the assigned mentor's leadership evaluation for a trainee."""
+    return await EvaluationService.submit(db, trainee_id, cohort_id, req, current_user)
 
 @router.get("/cohort-plan")
 async def get_mentor_cohort_plan(

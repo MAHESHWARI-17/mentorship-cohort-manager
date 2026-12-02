@@ -1,3 +1,4 @@
+from app.core.readonly import require_open, require_resource_open
 from fastapi import APIRouter, Depends, HTTPException, status
 from typing import List
 from motor.motor_asyncio import AsyncIOMotorDatabase
@@ -23,4 +24,5 @@ async def assign_mentor(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
+    await require_resource_open(db, "trainees", trainee_id)
     return await AssignmentService.assign_mentor(db, trainee_id, data.mentorId)

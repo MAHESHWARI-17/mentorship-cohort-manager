@@ -1,3 +1,4 @@
+from app.core.readonly import require_open, require_resource_open
 from typing import Optional
 from fastapi import APIRouter, Depends, Query, HTTPException
 from bson import ObjectId
@@ -82,6 +83,7 @@ async def update_my_trainee(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_nominator)
 ):
+    await require_resource_open(db, "trainees", trainee_id)
     """A nominator corrects a trainee they nominated. Other nominators' records are 404."""
     return await NominationService.update_nominee(
         db, "trainee", trainee_id, data, nominator_id=current_user["id"], actor=current_user
@@ -96,12 +98,14 @@ async def admin_list_mentor_nominees(
     allocation: str = Query("all", pattern=ALLOCATION_PATTERN),
     search: Optional[str] = Query(None),
     nominator_id: Optional[str] = Query(None),
+    location: Optional[str] = Query(None),
+    cohort_id: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     limit: int = Query(25, ge=1, le=100),
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
-    return await NominationService.list_pool(db, "mentor", allocation, search, nominator_id, page, limit)
+    return await NominationService.list_pool(db, "mentor", allocation, search, nominator_id, page, limit, location, cohort_id)
 
 
 @router.get("/nominations/trainees")
@@ -109,12 +113,25 @@ async def admin_list_trainee_nominees(
     allocation: str = Query("all", pattern=ALLOCATION_PATTERN),
     search: Optional[str] = Query(None),
     nominator_id: Optional[str] = Query(None),
+    location: Optional[str] = Query(None),
+    cohort_id: Optional[str] = Query(None),
     page: int = Query(1, ge=1),
     limit: int = Query(25, ge=1, le=100),
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
-    return await NominationService.list_pool(db, "trainee", allocation, search, nominator_id, page, limit)
+    return await NominationService.list_pool(db, "trainee", allocation, search, nominator_id, page, limit, location, cohort_id)
+
+
+@router.get("/nominations/filter-options")
+async def admin_nomination_filter_options(
+    kind: str = Query(..., pattern="^(mentor|trainee)$"),
+    db: AsyncIOMotorDatabase = Depends(get_database),
+    current_user: dict = Depends(require_admin),
+):
+    collection = "mentors" if kind == "mentor" else "trainees"
+    locations = await db[collection].distinct("location")
+    return {"locations": sorted({value.strip() for value in locations if isinstance(value, str) and value.strip()}, key=str.casefold)}
 
 # ---------------------------------------------------------------------------
 # Cohort membership (admin adds nominees to a cohort, then assigns mentors)
@@ -138,6 +155,7 @@ async def admin_update_trainee_details(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
+    await require_resource_open(db, "trainees", trainee_id)
     """Admin corrects any trainee nominee's details. Cohort and mentor assignment are untouched."""
     return await NominationService.update_nominee(db, "trainee", trainee_id, data, actor=current_user)
 
@@ -149,6 +167,7 @@ async def allocate_mentors_to_cohort(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
+    await require_open(db, cohort_id)
     return await NominationService.allocate_to_cohort(db, "mentor", cohort_id, data.ids)
 
 
@@ -159,7 +178,8 @@ async def allocate_trainees_to_cohort(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
-    return await NominationService.allocate_to_cohort(db, "trainee", cohort_id, data.ids)
+    await require_open(db, cohort_id)
+    return await NominationService.allocate_to_cohort(db, "trainee", cohort_id, data.ids, actor=current_user)
 
 
 @router.post("/cohorts/{cohort_id}/mentors", response_model=MentorNomineeResponse)
@@ -169,6 +189,7 @@ async def add_mentor_to_cohort(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
+    await require_open(db, cohort_id)
     return await NominationService.add_to_cohort_directly(db, "mentor", cohort_id, data, current_user)
 
 
@@ -179,6 +200,7 @@ async def add_trainee_to_cohort(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
+    await require_open(db, cohort_id)
     return await NominationService.add_to_cohort_directly(db, "trainee", cohort_id, data, current_user)
 
 
@@ -236,6 +258,8 @@ async def assign_mentor_cohorts(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
+    for cid in data.cohortIds:
+        await require_open(db, cid)
     """Admin assigns a mentor to additional cohorts without replacing existing ones."""
     return await NominationService.assign_mentor_cohorts(db, mentor_id, data.cohortIds)
 
@@ -247,7 +271,15 @@ async def update_mentor_cohorts(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
+    for cid in data.cohortIds:
+        await require_open(db, cid)
     """Admin updates (adds/removes) a mentor's assigned cohorts."""
+    from bson import ObjectId
+    if ObjectId.is_valid(mentor_id):
+        mentor = await db.mentors.find_one({"_id": ObjectId(mentor_id)}) or {}
+        previous = set(map(str, mentor.get("cohortIds") or ([mentor["cohortId"]] if mentor.get("cohortId") else [])))
+        for cid in previous - set(data.cohortIds):
+            await require_open(db, cid)
     return await NominationService.update_mentor_cohorts(db, mentor_id, data.cohortIds)
 
 
@@ -258,6 +290,8 @@ async def update_trainee_cohort(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
+    await require_resource_open(db, "trainees", trainee_id)
+    await require_open(db, data.cohortId)
     """Admin corrects or removes a trainee's cohort assignment."""
     return await NominationService.update_trainee_cohort(db, trainee_id, data.cohortId)
 
@@ -281,6 +315,7 @@ async def toggle_mentor_cohort_access(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin),
 ):
+    await require_open(db, payload.get("cohortId"))
     return await NominationService.toggle_mentor_cohort_access(
         db, mentor_id, str(payload.get("cohortId", "")), bool(payload.get("isActive", True))
     )

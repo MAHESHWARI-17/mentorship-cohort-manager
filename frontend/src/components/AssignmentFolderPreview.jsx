@@ -1,0 +1,3 @@
+import React,{useState} from 'react';
+import api from '../api/client';
+export default function AssignmentFolderPreview({id}){const [rows,setRows]=useState(null),[error,setError]=useState('');async function load(){try{setError('');setRows((await api.get(`/integrations/admin/assignment/${id}/folders`)).data);}catch(e){setError('Could not load submission folders');}}return <div className="mt-2 text-xs"><button type="button" className="underline text-indigo-700" onClick={load}>Preview SharePoint folders</button>{error&&<p role="alert">{error}</p>}{rows&&(!rows.length?<p>No provisioned folders yet.</p>:rows.map(r=><a key={r.traineeId} className="block underline" href={r.webUrl} target="_blank" rel="noopener noreferrer">Open submission folder · {r.traineeId}</a>))}</div>}

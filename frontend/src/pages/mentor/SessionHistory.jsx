@@ -1,3 +1,4 @@
+import MicrosoftDrafts from "../../components/MicrosoftDrafts";
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -231,7 +232,7 @@ export default function SessionHistory() {
                     <td className="px-4 py-2 tabular-nums text-slate-600 text-xs whitespace-nowrap">
                       {formatDateShort(session.sessionDate)}
                     </td>
-                    <td className="px-4 py-2 font-semibold text-slate-800">{session.title}</td>
+                    <td className="px-4 py-2 font-semibold text-slate-800">{session.title}<MicrosoftDrafts kind={session.status === "cancelled" ? "cancel" : "calendar"} id={session.id} /></td>
                     <td className="px-4 py-2 text-slate-600 text-xs">{session.batchName || '—'}</td>
                     <td className="px-4 py-2 text-xs text-slate-500 capitalize">
                       {session.format === 'in-person' && session.location ? (

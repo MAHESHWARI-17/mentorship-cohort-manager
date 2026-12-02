@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Award, Copy, KeyRound, Search, UserCheck, UserPlus, Users, Pencil } from 'lucide-react';
+import { Award, Copy, Download, KeyRound, Search, Upload, UserCheck, UserPlus, Users, Pencil } from 'lucide-react';
 import api from '../../api/client';
 import { useToast } from '../../context/ToastContext';
 import { Badge } from '../../components/Badge';
 import { Modal } from '../../components/Modal';
 import { DataTable, PersonCell } from '../../components/DataTable';
 import { NomineeForm } from '../../components/NomineeForm';
+import { BulkUploadModal } from '../../components/bulk/BulkUploadModal';
+import { downloadBulkTemplate } from '../../components/bulk/useBulkUpload';
+import { BulkAssignCohortModal } from '../../components/BulkAssignCohortModal';
 import { useDebouncedValue } from '../../hooks/useDebouncedValue';
 
 const formatDate = (value) => (value ? new Date(value).toLocaleDateString() : '—');
@@ -29,31 +32,48 @@ export function Nominations() {
   const [search, setSearch] = useState('');
   const [allocation, setAllocation] = useState('all');
   const [nominatorFilter, setNominatorFilter] = useState('');
+  const [locationFilter, setLocationFilter] = useState('');
+  const [cohortFilter, setCohortFilter] = useState('');
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(10);
+  const [isExporting, setIsExporting] = useState(false);
   const [editingNominee, setEditingNominee] = useState(null);
   const [detailsNominee, setDetailsNominee] = useState(null);
   const [selectedCohortIds, setSelectedCohortIds] = useState([]);
   const [selectedNominatorId, setSelectedNominatorId] = useState(null);
   const [detailsTab, setDetailsTab] = useState('mentors');
   const [isAddOpen, setIsAddOpen] = useState(false);
+  const [isBulkUploadOpen, setIsBulkUploadOpen] = useState(false);
+  const [isDownloadingTemplate, setIsDownloadingTemplate] = useState(false);
+  const [selectedRowsMap, setSelectedRowsMap] = useState({});
+  const [isBulkAssignOpen, setIsBulkAssignOpen] = useState(false);
   const debouncedSearch = useDebouncedValue(search);
 
   useEffect(() => {
     setSearch('');
+    setLocationFilter('');
+    setCohortFilter('');
     setPage(1);
     setEditingNominee(null);
     setDetailsNominee(null);
+    setIsBulkUploadOpen(false);
+    setIsBulkAssignOpen(false);
+    setSelectedRowsMap({});
   }, [activeTab]);
-  useEffect(() => setPage(1), [debouncedSearch, allocation, nominatorFilter, limit]);
+  useEffect(() => setPage(1), [debouncedSearch, allocation, nominatorFilter, locationFilter, cohortFilter, limit]);
+  useEffect(() => {
+    setSelectedRowsMap({});
+  }, [search, allocation, nominatorFilter, locationFilter, cohortFilter]);
 
   const { data: nominees, isLoading: nomineesLoading } = useQuery({
-    queryKey: ['adminNominees', kind, allocation, nominatorFilter, debouncedSearch, page, limit],
+    queryKey: ['adminNominees', kind, allocation, nominatorFilter, locationFilter, cohortFilter, debouncedSearch, page, limit],
     queryFn: async () => {
       const res = await api.get(`/nominations/${kind}s`, {
         params: {
           allocation,
           nominator_id: nominatorFilter || undefined,
+          location: locationFilter || undefined,
+          cohort_id: cohortFilter || undefined,
           search: debouncedSearch || undefined,
           page,
           limit,
@@ -70,10 +90,15 @@ export function Nominations() {
     queryFn: async () => (await api.get('/users/nominators')).data,
   });
 
+  const { data: filterOptions = { locations: [] } } = useQuery({
+    queryKey: ['nominationFilterOptions', kind],
+    queryFn: async () => (await api.get('/nominations/filter-options', { params: { kind } })).data,
+    enabled: isNomineeTab,
+  });
+
   const { data: cohortsData } = useQuery({
     queryKey: ['cohorts', 'forAllocation'],
     queryFn: async () => (await api.get('/cohorts?limit=100')).data,
-    enabled: !!editingNominee,
   });
   const openCohorts = (cohortsData?.items || []).filter((cohort) => cohort.status !== 'closed'
     || (editingNominee?.cohortIds || (editingNominee?.cohortId ? [editingNominee.cohortId] : [])).includes(cohort.id));
@@ -170,7 +195,7 @@ export function Nominations() {
     },
     {
       key: 'actions', header: 'Manage', className: 'w-[12%]', headerClassName: 'w-[12%]',
-      render: (row) => <div className="flex flex-col items-start"><button type="button" onClick={() => setDetailsNominee(row)} aria-label={`Edit details of ${row.name}`} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50"><Pencil className="h-3.5 w-3.5" />Edit details</button><button type="button" onClick={() => openAssignmentEditor(row)} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50"><Pencil className="h-3.5 w-3.5" />Edit cohorts</button></div>,
+      render: (row) => <div className="flex flex-col items-start"><button type="button" onClick={() => setDetailsNominee(row)} aria-label={`Edit details of ${row.name}`} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50"><Pencil className="h-3.5 w-3.5" />Edit details</button><button type="button" onClick={() => openAssignmentEditor(row)} className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-bold text-indigo-700 hover:text-indigo-900"><Pencil className="h-3.5 w-3.5" />{row.cohortId ? 'Edit cohort' : 'Add to cohort'}</button></div>,
     },
   ] : [
     { key: 'name', header: 'Trainee', render: (row) => <PersonCell primary={row.name} secondary={row.email} /> },
@@ -283,6 +308,105 @@ export function Nominations() {
   ];
 
   const personLabel = kind === 'trainee' ? 'Trainee' : 'Mentor';
+  const selectedIds = Object.keys(selectedRowsMap);
+  const selectedRows = Object.values(selectedRowsMap);
+
+  const handleTraineeSelectionChange = (nextIds) => {
+    const visibleMap = new Map((nominees?.items || []).map((item) => [item.id, item]));
+    const nextMap = {};
+    for (const id of nextIds) {
+      const existing = selectedRowsMap[id] || visibleMap.get(id);
+      if (existing) {
+        nextMap[id] = {
+          id: existing.id,
+          name: existing.name,
+          email: existing.email,
+          employeeId: existing.employeeId,
+          cohortId: existing.cohortId || null,
+          cohortName: existing.cohortName || null,
+        };
+      }
+    }
+    setSelectedRowsMap(nextMap);
+  };
+
+  const handleDownloadTemplate = async () => {
+    setIsDownloadingTemplate(true);
+    try {
+      await downloadBulkTemplate(kind);
+      showToast(`${personLabel} bulk upload template downloaded`);
+    } catch (err) {
+      showToast(err.response?.data?.detail || 'Failed to download template', 'error');
+    } finally {
+      setIsDownloadingTemplate(false);
+    }
+  };
+
+  const exportNominees = async () => {
+    setIsExporting(true);
+    try {
+      const params = {
+        allocation,
+        nominator_id: nominatorFilter || undefined,
+        location: locationFilter || undefined,
+        cohort_id: cohortFilter || undefined,
+        search: debouncedSearch || undefined,
+        page: 1,
+        limit: 100,
+      };
+      const firstPage = (await api.get(`/nominations/${kind}s`, { params })).data;
+      const allRows = [...(firstPage.items || [])];
+      const total = Number(firstPage.total) || allRows.length;
+      const pageCount = Math.ceil(total / params.limit);
+      for (let currentPage = 2; currentPage <= pageCount; currentPage += 1) {
+        const response = await api.get(`/nominations/${kind}s`, { params: { ...params, page: currentPage } });
+        allRows.push(...(response.data.items || []));
+      }
+
+      const columns = kind === 'mentor'
+        ? [
+          ['Mentor', (row) => row.name],
+          ['Email', (row) => row.email],
+          ['Employee ID', (row) => row.employeeId],
+          ['Location', (row) => row.location],
+          ['Time zone', (row) => row.timezone],
+          ['Nominated by', (row) => row.nominatorName || 'Platform Administrator'],
+          ['Date nominated', (row) => formatDate(row.createdAt)],
+          ['Cohort assignments', (row) => (row.cohortNames?.length ? row.cohortNames : (row.cohortName ? [row.cohortName] : [])).join('; ') || 'Unassigned'],
+          ['Global account', (row) => row.isActive ? 'Active' : 'Inactive'],
+        ]
+        : [
+          ['Trainee', (row) => row.name],
+          ['Email', (row) => row.email],
+          ['Employee ID', (row) => row.employeeId],
+          ['Location', (row) => row.location],
+          ['Time zone', (row) => row.timezone],
+          ['Nominated by', (row) => row.nominatorName || 'Platform Administrator'],
+          ['Nominated on', (row) => formatDate(row.createdAt)],
+          ['Cohort', (row) => (row.cohortNames?.length ? row.cohortNames : (row.cohortName ? [row.cohortName] : [])).join('; ') || 'Not in a cohort'],
+        ];
+      const escapeCsv = (value) => {
+        let text = value == null ? '' : String(value);
+        if (/^[\s]*[=+@\-]/.test(text)) text = `'${text}`;
+        return `"${text.replaceAll('"', '""')}"`;
+      };
+      const csv = [columns.map(([header]) => escapeCsv(header)).join(','), ...allRows.map((row) => columns.map(([, getValue]) => escapeCsv(getValue(row))).join(','))].join('\r\n');
+      const blob = new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' });
+      const downloadUrl = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = downloadUrl;
+      link.download = `nominated-${kind}s-${new Date().toISOString().slice(0, 10)}.csv`;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(downloadUrl);
+      showToast(`Exported ${allRows.length} ${kind}${allRows.length === 1 ? '' : 's'} to CSV`);
+    } catch (error) {
+      showToast(error.response?.data?.detail || `Could not export ${kind} nominations`, 'error');
+    } finally {
+      setIsExporting(false);
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -312,8 +436,8 @@ export function Nominations() {
 
       {isNomineeTab && (
         <div className="space-y-4">
-          <div className="p-3.5 bg-slate-50/90 rounded-2xl border border-slate-200/90 flex flex-col lg:flex-row lg:items-center gap-3">
-            <div className="relative flex-1">
+          <div className="p-3.5 bg-slate-50/90 rounded-2xl border border-slate-200/90 flex flex-col lg:flex-row lg:flex-wrap lg:items-center gap-3">
+            <div className="relative flex-1 min-w-[220px]">
               <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
               <input
                 value={search}
@@ -342,6 +466,32 @@ export function Nominations() {
                 <option key={nominator.id} value={nominator.id}>{nominator.name}</option>
               ))}
             </select>
+            <select
+              aria-label="Filter nominations by location"
+              value={locationFilter}
+              onChange={(event) => setLocationFilter(event.target.value)}
+              className="px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 bg-white"
+            >
+              <option value="">All locations</option>
+              {(filterOptions.locations || []).map((location) => <option key={location} value={location}>{location}</option>)}
+            </select>
+            <select
+              aria-label="Filter nominations by cohort"
+              value={cohortFilter}
+              onChange={(event) => setCohortFilter(event.target.value)}
+              className="px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 bg-white"
+            >
+              <option value="">All cohorts</option>
+              {(cohortsData?.items || []).map((cohort) => <option key={cohort.id} value={cohort.id}>{cohort.name}</option>)}
+            </select>
+            <button
+              type="button"
+              onClick={exportNominees}
+              disabled={isExporting}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60"
+            >
+              <Download className="h-4 w-4 text-indigo-600" /> {isExporting ? 'Exporting…' : 'Export'}
+            </button>
             <button
               type="button"
               onClick={() => setIsAddOpen(true)}
@@ -349,14 +499,56 @@ export function Nominations() {
             >
               <UserPlus className="w-4 h-4 text-emerald-600" /> Add {personLabel}
             </button>
+            <button
+              type="button"
+              onClick={handleDownloadTemplate}
+              disabled={isDownloadingTemplate}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            >
+              <Download className="w-4 h-4 text-slate-600" /> {isDownloadingTemplate ? 'Downloading…' : 'Download Template'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setIsBulkUploadOpen(true)}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
+            >
+              <Upload className="w-4 h-4" /> Bulk Upload {personLabel}s
+            </button>
           </div>
+
+          {kind === 'trainee' && selectedIds.length > 0 && (
+            <div className="p-3.5 bg-slate-50/90 rounded-2xl border border-slate-200/90 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="text-xs font-bold text-slate-800">
+                  {selectedIds.length} trainee{selectedIds.length === 1 ? '' : 's'} selected
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSelectedRowsMap({})}
+                  className="text-xs font-semibold text-slate-500 hover:text-slate-800"
+                >
+                  Clear selection
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsBulkAssignOpen(true)}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
+              >
+                <Users className="w-4 h-4" /> Bulk Assign to Cohort
+              </button>
+            </div>
+          )}
 
           <DataTable
             columns={nomineeColumns}
             rows={nominees?.items || []}
             loading={nomineesLoading}
+            selectable={kind === 'trainee'}
+            selectedIds={selectedIds}
+            onSelectionChange={handleTraineeSelectionChange}
             emptyMessage={
-              debouncedSearch || nominatorFilter || allocation !== 'all'
+              debouncedSearch || nominatorFilter || locationFilter || cohortFilter || allocation !== 'all'
                 ? `No ${kind}s match these filters.`
                 : `No ${kind}s have been nominated yet.`
             }
@@ -472,11 +664,11 @@ export function Nominations() {
           </div>
           <div>
             <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-700">Employee ID *</label>
-            <input required value={newEmployeeId} onChange={(e) => setNewEmployeeId(e.target.value)} placeholder="Employee ID" className={inputClass} />
+            <input required inputMode="numeric" pattern="[0-9]{7}" maxLength={7} title="Enter exactly 7 digits" value={newEmployeeId} onChange={(e) => setNewEmployeeId(e.target.value.replace(/\D/g, '').slice(0, 7))} placeholder="1234567" className={inputClass} />
           </div>
           <div>
             <label className="mb-1.5 block text-xs font-bold uppercase tracking-wide text-slate-700">Email *</label>
-            <input required type="email" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="name@example.com" className={inputClass} />
+            <input required type="email" pattern="[^\s@]+@mphasis\.com" title="Use an @mphasis.com email address" value={newEmail} onChange={(e) => setNewEmail(e.target.value)} placeholder="name@mphasis.com" className={inputClass} />
           </div>
           <p className="rounded-xl bg-amber-50 p-3 text-xs leading-relaxed text-amber-800">
             A temporary password is generated from the name and employee ID. The nominator must change it at first sign-in.
@@ -527,6 +719,27 @@ export function Nominations() {
           </div>
         )}
       </Modal>
+
+      <BulkUploadModal
+        kind={kind}
+        role="admin"
+        isOpen={isBulkUploadOpen}
+        onClose={() => setIsBulkUploadOpen(false)}
+        onImported={() => {
+          queryClient.invalidateQueries({ queryKey: ['adminNominees'] });
+          queryClient.invalidateQueries({ queryKey: ['nomineePool'] });
+        }}
+      />
+
+      <BulkAssignCohortModal
+        isOpen={isBulkAssignOpen}
+        onClose={() => setIsBulkAssignOpen(false)}
+        selectedRows={selectedRows}
+        onDone={() => {
+          setIsBulkAssignOpen(false);
+          setSelectedRowsMap({});
+        }}
+      />
     </div>
   );
 }

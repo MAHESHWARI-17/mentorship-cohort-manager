@@ -1,3 +1,4 @@
+import AssignmentFolderPreview from "../../components/AssignmentFolderPreview";
 import React, { useMemo, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { BarChart3, FileText, LoaderCircle, Printer, RefreshCw } from 'lucide-react';
@@ -9,9 +10,12 @@ import '../../styles/AdminReports.css';
 const REPORT_SECTIONS = [
   { id: 'overview', label: 'Summary numbers and charts', description: 'Cohorts, mentors, trainees, progress and attendance totals.' },
   { id: 'cohorts', label: 'Cohort performance', description: 'Status, dates, mentor and trainee counts, average progress.' },
-  { id: 'mentors', label: 'Mentor details', description: 'Mentor contact, department, login state, and assigned trainees.' },
-  { id: 'trainees', label: 'Trainee details', description: 'Employee ID, location, mentor assignment, and progress.' },
+  { id: 'mentors', label: 'Mentor details', description: 'Mentor contact, employee ID, assigned trainees, account state, and cohort access.' },
+  { id: 'trainees', label: 'Trainee details', description: 'Seven-digit employee ID, Mphasis email, location, mentor, progress, and status.' },
   { id: 'batches', label: 'Training groups and progress', description: 'Batch membership, progress, completion and status.' },
+  { id: 'assignments', label: 'Batch assignments and scores', description: 'Assignment deadlines, per-trainee files, and grades out of 10.' },
+  { id: 'leadership', label: 'Leadership evaluations', description: 'Competency and behavior ratings, attendance, total scores, feedback, and recommendations.' },
+  { id: 'mentorshipSkills', label: 'Mentorship skills', description: 'Ready-now trainees recognized by mentors as having mentorship skills.' },
   { id: 'sessions', label: 'Sessions and attendance', description: 'Session schedule and each trainee’s recorded attendance.' },
 ];
 
@@ -19,6 +23,32 @@ const number = (value, digits = 0) => Number(value || 0).toLocaleString(undefine
   minimumFractionDigits: digits,
   maximumFractionDigits: digits,
 });
+
+function reportRequestError(error) {
+  const detail = error?.response?.data?.detail;
+  if (typeof detail === 'string' && detail.trim()) return detail;
+  if (typeof error?.message === 'string' && error.message.trim()) return error.message;
+  return 'Unknown request error';
+}
+
+// Cohort member endpoints are paginated; load every page before building the
+// report so larger cohorts are not silently truncated.
+async function fetchAllPages(path) {
+  let page = 1;
+  let pages = 1;
+  const items = [];
+  do {
+    const response = await api.get(path, { params: { limit: 100, page } });
+    const pageItems = response.data?.items;
+    if (!Array.isArray(pageItems)) {
+      throw new Error(`Unexpected paginated response from ${path}`);
+    }
+    items.push(...pageItems);
+    pages = Number(response.data.pages) || 1;
+    page += 1;
+  } while (page <= pages);
+  return { items };
+}
 
 function HorizontalMetricChart({ title, rows, valueKey, colorClass = 'bg-indigo-500' }) {
   return (
@@ -65,6 +95,9 @@ function buildReportDataset(cohorts, records) {
     reportCohort: batch.reportCohort,
     attendance: session.attendance || [],
   })));
+  const assignments = records.flatMap((record) => (record.assignments || []).map((assignment) => ({ ...assignment, reportCohort: record.cohort })));
+  const leadershipEvaluations = records.flatMap((record) => (record.leadershipEvaluations || []).map((evaluation) => ({ ...evaluation, reportCohort: record.cohort })));
+  const mentorshipSkills = leadershipEvaluations.filter((evaluation) => evaluation.mentorshipSkill && evaluation.recommendation === 'ready_now');
 
   const cohortRows = cohorts.map((cohort) => {
     const cohortTrainees = trainees.filter((trainee) => String(trainee.cohortId) === String(cohort.id));
@@ -73,7 +106,7 @@ function buildReportDataset(cohorts, records) {
     const cohortMentors = mentors.filter((mentor) => String(mentor.cohortId) === String(cohort.id));
     const cohortSessions = sessions.filter((session) => String(session.reportCohort?.id) === String(cohort.id));
     const marked = cohortSessions.flatMap((session) => session.attendance).filter((entry) => entry.status !== 'not_marked');
-    const present = marked.filter((entry) => entry.status === 'present').length;
+    const attended = marked.filter((entry) => ['present', 'late'].includes(entry.status)).length;
     const averageProgress = activeCohortTrainees.length
       ? activeCohortTrainees.reduce((sum, trainee) => sum + Number(trainee.percentComplete || 0), 0) / activeCohortTrainees.length
       : Number(cohort.avgProgress || 0);
@@ -89,12 +122,18 @@ function buildReportDataset(cohorts, records) {
       assignedTrainees: activeCohortTrainees.filter((trainee) => trainee.mentorId || trainee.mentorName).length,
       averageProgress,
       sessions: cohortSessions.length,
-      attendanceRate: marked.length ? (present / marked.length) * 100 : 0,
+      assignments: new Set(assignments.filter((assignment) => String(assignment.reportCohort?.id) === String(cohort.id)).map((assignment) => assignment.assignmentId)).size,
+      evaluations: leadershipEvaluations.filter((evaluation) => String(evaluation.reportCohort?.id) === String(cohort.id)).length,
+      mentorshipSkills: mentorshipSkills.filter((evaluation) => String(evaluation.reportCohort?.id) === String(cohort.id)).length,
+      attendanceRate: marked.length ? (attended / marked.length) * 100 : 0,
     };
   });
 
   const markedAttendance = sessions.flatMap((session) => session.attendance).filter((entry) => entry.status !== 'not_marked');
   const presentCount = markedAttendance.filter((entry) => entry.status === 'present').length;
+  const lateCount = markedAttendance.filter((entry) => entry.status === 'late').length;
+  const excusedCount = markedAttendance.filter((entry) => entry.status === 'excused').length;
+  const attendedCount = presentCount + lateCount;
   const batchAnalyticsById = Object.fromEntries(batches.map((batch) => [batch.id, batch.analytics]));
 
   return {
@@ -102,6 +141,9 @@ function buildReportDataset(cohorts, records) {
     mentors,
     trainees,
     batches,
+    assignments,
+    leadershipEvaluations,
+    mentorshipSkills,
     sessions,
     totals: {
       cohortCount: cohortIds.size,
@@ -112,13 +154,22 @@ function buildReportDataset(cohorts, records) {
       assignedTrainees: trainees.filter((trainee) => trainee.status !== 'dropped_out' && (trainee.mentorId || trainee.mentorName)).length,
       batchCount: batches.length,
       sessionCount: sessions.length,
+      assignmentCount: new Set(assignments.map((assignment) => assignment.assignmentId)).size,
+      assignmentGradeCount: assignments.filter((assignment) => assignment.score !== null && assignment.score !== undefined).length,
+      averageAssignmentScore: assignments.some((assignment) => assignment.score !== null && assignment.score !== undefined)
+        ? assignments.filter((assignment) => assignment.score !== null && assignment.score !== undefined).reduce((sum, assignment) => sum + Number(assignment.score), 0) / assignments.filter((assignment) => assignment.score !== null && assignment.score !== undefined).length
+        : 0,
+      leadershipEvaluationCount: leadershipEvaluations.length,
+      mentorshipSkillsCount: mentorshipSkills.length,
       averageProgress: trainees.filter((trainee) => trainee.status !== 'dropped_out').length
         ? trainees.filter((trainee) => trainee.status !== 'dropped_out').reduce((sum, trainee) => sum + Number(trainee.percentComplete || 0), 0) / trainees.filter((trainee) => trainee.status !== 'dropped_out').length
         : 0,
       attendanceCount: markedAttendance.length,
       presentCount,
+      lateCount,
       absentCount: markedAttendance.filter((entry) => entry.status === 'absent').length,
-      attendanceRate: markedAttendance.length ? (presentCount / markedAttendance.length) * 100 : 0,
+      excusedCount,
+      attendanceRate: markedAttendance.length ? (attendedCount / markedAttendance.length) * 100 : 0,
       completedSessions: sessions.filter((session) => session.status === 'completed').length,
     },
     batchAnalyticsById,
@@ -161,12 +212,29 @@ export function AdminReports() {
 
     setIsGenerating(true);
     try {
+      const includeAssignmentData = selectedSections.includes('overview') || selectedSections.includes('assignments');
+      const includeLeadershipData = selectedSections.includes('overview') || selectedSections.includes('leadership') || selectedSections.includes('mentorshipSkills');
       const records = await Promise.all(reportCohorts.map(async (cohort) => {
-        const [mentorResponse, traineeResponse, groupsResponse] = await Promise.all([
-          api.get(`/cohorts/${cohort.id}/mentors?limit=100`),
-          api.get(`/cohorts/${cohort.id}/trainees?limit=100`),
+        const coreResults = await Promise.allSettled([
+          fetchAllPages(`/cohorts/${cohort.id}/mentors`),
+          fetchAllPages(`/cohorts/${cohort.id}/trainees`),
           api.get(`/sessions/cohort/${cohort.id}/overview`),
         ]);
+        const coreLabels = ['mentor list', 'trainee list', 'session and batch data'];
+        const failedCoreIndex = coreResults.findIndex((result) => result.status === 'rejected');
+        if (failedCoreIndex >= 0) {
+          throw new Error(`Could not load ${coreLabels[failedCoreIndex]} for ${cohort.name}: ${reportRequestError(coreResults[failedCoreIndex].reason)}`);
+        }
+        const [mentorResult, traineeResult, groupsResponse] = coreResults.map((result) => result.value);
+        const optionalRequests = await Promise.all([
+          includeAssignmentData
+            ? api.get(`/batch-assignments/admin/cohorts/${cohort.id}`).then((response) => ({ key: 'assignments', data: response.data || [] })).catch((error) => ({ key: 'assignments', data: [], error }))
+            : Promise.resolve({ key: 'assignments', data: [] }),
+          includeLeadershipData
+            ? api.get(`/cohorts/${cohort.id}/leadership-evaluations`).then((response) => ({ key: 'leadership evaluations', data: response.data || [] })).catch((error) => ({ key: 'leadership evaluations', data: [], error }))
+            : Promise.resolve({ key: 'leadership evaluations', data: [] }),
+        ]);
+        const warnings = optionalRequests.filter((result) => result.error).map((result) => `${result.key} for ${cohort.name}: ${reportRequestError(result.error)}`);
         const groups = groupsResponse.data || [];
         const cohortBatches = groups.flatMap((group) => group.batches || []);
         const analyticsEntries = await Promise.all(cohortBatches.map(async (batch) => {
@@ -179,9 +247,12 @@ export function AdminReports() {
         }));
         return {
           cohort,
-          mentors: mentorResponse.data?.items || [],
-          trainees: traineeResponse.data?.items || [],
+          mentors: mentorResult.items,
+          trainees: traineeResult.items,
           groups,
+          assignments: optionalRequests.find((result) => result.key === 'assignments')?.data || [],
+          leadershipEvaluations: optionalRequests.find((result) => result.key === 'leadership evaluations')?.data || [],
+          warnings,
           batchAnalytics: Object.fromEntries(analyticsEntries),
         };
       }));
@@ -193,10 +264,13 @@ export function AdminReports() {
         generatedAt: new Date(),
         sections: [...selectedSections],
         data,
+        warnings: [...new Set(records.flatMap((record) => record.warnings || []))],
       });
-      showToast('Report generated and ready to view.', 'success');
+      showToast(records.some((record) => record.warnings?.length)
+        ? 'Report generated with unavailable sections noted below.'
+        : 'Report generated and ready to view.', records.some((record) => record.warnings?.length) ? 'error' : 'success');
     } catch (error) {
-      showToast(error.response?.data?.detail || 'Could not generate the report. Please try again.', 'error');
+      showToast(`Could not generate report: ${reportRequestError(error)}`, 'error');
     } finally {
       setIsGenerating(false);
     }
@@ -287,6 +361,14 @@ export function AdminReports() {
             <p className="text-xs text-slate-500 shrink-0">Generated {report.generatedAt.toLocaleString()}</p>
           </header>
 
+          {report.warnings?.length > 0 && (
+            <aside className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="status">
+              <h3 className="font-bold">Some report data could not be loaded</h3>
+              <p className="mt-1 text-xs">The other report sections are ready. Deploy or restore the related backend endpoint, then regenerate to include this data.</p>
+              <ul className="mt-2 list-disc space-y-1 pl-5 text-xs">{report.warnings.map((warning) => <li key={warning}>{warning}</li>)}</ul>
+            </aside>
+          )}
+
           {sectionEnabled('overview') && (
             <section className="space-y-4">
               <h3 className="text-lg font-bold text-slate-800">Program overview</h3>
@@ -300,10 +382,17 @@ export function AdminReports() {
                   ['Assigned trainees', report.data.totals.assignedTrainees],
                   ['Training groups', report.data.totals.batchCount],
                   ['Sessions', report.data.totals.sessionCount],
+                  ['Assignments', report.data.totals.assignmentCount],
+                  ['Assignments graded', report.data.totals.assignmentGradeCount],
+                  ['Average assignment score', `${number(report.data.totals.averageAssignmentScore, 1)} / 10`],
+                  ['Leadership evaluations', report.data.totals.leadershipEvaluationCount],
+                  ['Mentorship skills recognized', report.data.totals.mentorshipSkillsCount],
                   ['Average progress', `${number(report.data.totals.averageProgress, 1)}%`],
                   ['Attendance rate', `${number(report.data.totals.attendanceRate, 1)}%`],
                   ['Present', report.data.totals.presentCount],
+                  ['Late', report.data.totals.lateCount],
                   ['Absent', report.data.totals.absentCount],
+                  ['Excused', report.data.totals.excusedCount],
                   ['Completed sessions', report.data.totals.completedSessions],
                   ['Attendance marked', report.data.totals.attendanceCount],
                 ].map(([label, value]) => (
@@ -325,8 +414,8 @@ export function AdminReports() {
               </div>
               <div className="overflow-x-auto rounded-xl border border-slate-200">
                 <table className="w-full text-sm">
-                  <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="p-3">Cohort</th><th className="p-3">Status</th><th className="p-3">Dates</th><th className="p-3">Mentors</th><th className="p-3">Active trainees</th><th className="p-3">Dropped out</th><th className="p-3">Avg progress</th><th className="p-3">Attendance</th></tr></thead>
-                  <tbody className="divide-y divide-slate-100">{report.data.cohorts.map((cohort) => <tr key={cohort.id}><td className="p-3 font-semibold text-slate-800">{cohort.name}</td><td className="p-3 capitalize">{cohort.status}</td><td className="p-3">{cohort.startDate || '—'} – {cohort.endDate || '—'}</td><td className="p-3">{cohort.mentors}</td><td className="p-3">{cohort.trainees}</td><td className="p-3 font-semibold text-rose-700">{cohort.droppedOutTrainees}</td><td className="p-3">{number(cohort.averageProgress, 1)}%</td><td className="p-3">{number(cohort.attendanceRate, 1)}%</td></tr>)}</tbody>
+                  <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="p-3">Cohort</th><th className="p-3">Status</th><th className="p-3">Dates</th><th className="p-3">Mentors</th><th className="p-3">Active trainees</th><th className="p-3">Dropped out</th><th className="p-3">Avg progress</th><th className="p-3">Attendance</th><th className="p-3">Assignments</th><th className="p-3">Evaluations</th><th className="p-3">Mentorship skills</th></tr></thead>
+                  <tbody className="divide-y divide-slate-100">{report.data.cohorts.map((cohort) => <tr key={cohort.id}><td className="p-3 font-semibold text-slate-800">{cohort.name}</td><td className="p-3 capitalize">{cohort.status}</td><td className="p-3">{cohort.startDate || '—'} – {cohort.endDate || '—'}</td><td className="p-3">{cohort.mentors}</td><td className="p-3">{cohort.trainees}</td><td className="p-3 font-semibold text-rose-700">{cohort.droppedOutTrainees}</td><td className="p-3">{number(cohort.averageProgress, 1)}%</td><td className="p-3">{number(cohort.attendanceRate, 1)}%</td><td className="p-3">{cohort.assignments}</td><td className="p-3">{cohort.evaluations}</td><td className="p-3">{cohort.mentorshipSkills}</td></tr>)}</tbody>
                 </table>
               </div>
             </section>
@@ -336,7 +425,7 @@ export function AdminReports() {
             <section className="space-y-3">
               <h3 className="text-lg font-bold text-slate-800">Mentor details</h3>
               <div className="overflow-x-auto rounded-xl border border-slate-200">
-                <table className="w-full text-sm"><thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="p-3">Mentor</th><th className="p-3">Employee ID</th><th className="p-3">Department</th><th className="p-3">Cohort</th><th className="p-3">Assigned trainees</th><th className="p-3">Login</th></tr></thead><tbody className="divide-y divide-slate-100">{report.data.mentors.map((mentor) => <tr key={`${mentor.cohortId}-${mentor.id}`}><td className="p-3"><span className="block font-semibold text-slate-800">{mentor.name}</span><span className="text-xs text-slate-500">{mentor.email}</span></td><td className="p-3">{mentor.employeeId || '—'}</td><td className="p-3">{mentor.department || '—'}</td><td className="p-3">{mentor.reportCohort.name}</td><td className="p-3">{mentor.assignedTraineesCount || mentor.assignedTrainees?.length || 0}</td><td className="p-3">{mentor.isLoginActive ? 'Active' : 'Not activated'}</td></tr>)}</tbody></table>
+                <table className="w-full text-sm"><thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="p-3">Mentor</th><th className="p-3">Employee ID</th><th className="p-3">Department</th><th className="p-3">Cohort</th><th className="p-3">Assigned trainees</th><th className="p-3">Login</th><th className="p-3">Global account</th><th className="p-3">Cohort access</th></tr></thead><tbody className="divide-y divide-slate-100">{report.data.mentors.map((mentor) => <tr key={`${mentor.cohortId}-${mentor.id}`}><td className="p-3"><span className="block font-semibold text-slate-800">{mentor.name}</span><span className="text-xs text-slate-500">{mentor.email}</span></td><td className="p-3">{mentor.employeeId || '—'}</td><td className="p-3">{mentor.department || '—'}</td><td className="p-3">{mentor.reportCohort.name}</td><td className="p-3">{mentor.assignedTraineesCount ?? mentor.assignedTrainees?.length ?? 0}</td><td className="p-3">{mentor.isLoginActive ? 'Activated' : 'Not activated'}</td><td className="p-3">{mentor.isAccountActive === false ? 'Inactive' : 'Active'}</td><td className="p-3">{mentor.isCohortAccessActive === false ? 'Inactive' : 'Active'}</td></tr>)}</tbody></table>
               </div>
             </section>
           )}
@@ -359,11 +448,52 @@ export function AdminReports() {
             </section>
           )}
 
+          {sectionEnabled('assignments') && (
+            <section className="space-y-3">
+              <h3 className="text-lg font-bold text-slate-800">Batch assignments and scores</h3>
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="w-full min-w-[1250px] text-sm">
+                  <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="p-3">Assignment</th><th className="p-3">Instructions</th><th className="p-3">Cohort / batch</th><th className="p-3">Mentor</th><th className="p-3">Trainee</th><th className="p-3">Deadline</th><th className="p-3">Uploaded file</th><th className="p-3">Score</th><th className="p-3">Graded</th></tr></thead>
+                  <tbody className="divide-y divide-slate-100">{report.data.assignments.map((assignment, index) => <tr key={`${assignment.assignmentId}-${assignment.traineeId || index}`}><td className="p-3 font-semibold text-slate-800">{assignment.title}<AssignmentFolderPreview id={assignment.assignmentId} /></td><td className="max-w-xs whitespace-pre-wrap p-3 text-xs text-slate-600">{assignment.instructions || '—'}</td><td className="p-3">{assignment.reportCohort?.name}<span className="block text-xs text-slate-500">{assignment.batchName}</span></td><td className="p-3">{assignment.mentorName || '—'}</td><td className="p-3">{assignment.traineeName || 'No trainee'}<span className="block text-xs text-slate-500">{assignment.traineeEmployeeId}</span></td><td className="p-3">{assignment.dueAt ? new Date(assignment.dueAt).toLocaleString() : '—'}</td><td className="p-3">{assignment.fileName || 'No file'}{assignment.fileName && <span className="block text-xs text-slate-500">{assignment.fileUploadedAt ? new Date(assignment.fileUploadedAt).toLocaleDateString() : ''} · {number(Number(assignment.fileSize || 0) / 1024, 1)} KB</span>}</td><td className="p-3 font-semibold">{assignment.score === null || assignment.score === undefined ? 'Not graded' : `${number(assignment.score, 1)} / ${number(assignment.maxScore || 10)}`}</td><td className="p-3">{assignment.gradedAt ? new Date(assignment.gradedAt).toLocaleDateString() : '—'}</td></tr>)}</tbody>
+                </table>
+                {!report.data.assignments.length && <p className="p-6 text-center text-sm text-slate-500">No batch assignments were found for the selected cohorts.</p>}
+              </div>
+            </section>
+          )}
+
+          {sectionEnabled('leadership') && (
+            <section className="space-y-3">
+              <h3 className="text-lg font-bold text-slate-800">Leadership evaluations</h3>
+              <p className="text-xs text-slate-500">Competency points = ((competency average − 1) ÷ 4) × 60; behavior points = ((behavior average − 1) ÷ 4) × 30; attendance points = ((present + late) ÷ marked sessions) × 10. Final score = the three point values added together, out of 100.</p>
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="w-full min-w-[1500px] text-sm">
+                  <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="p-3">Trainee</th><th className="p-3">Mentor</th><th className="p-3">Attendance</th><th className="p-3">Competencies</th><th className="p-3">Behavior</th><th className="p-3">Total score</th><th className="p-3">Recommendation</th><th className="p-3">Mentorship skill</th><th className="p-3">Strengths</th><th className="p-3">Growth areas</th><th className="p-3">Submitted</th></tr></thead>
+                  <tbody className="divide-y divide-slate-100">{report.data.leadershipEvaluations.map((evaluation) => <tr key={evaluation.id}><td className="p-3 font-semibold">{evaluation.traineeName}<span className="block text-xs font-normal text-slate-500">{evaluation.traineeEmployeeId}</span></td><td className="p-3">{evaluation.mentorName}<span className="block text-xs text-slate-500">{evaluation.mentorEmail}</span></td><td className="p-3">{number(evaluation.attendance?.attendanceRate, 1)}%<span className="block text-xs text-slate-500">{evaluation.attendance?.sessionsAttended ?? 0}/{evaluation.attendance?.sessionsMarked ?? 0} sessions</span></td><td className="p-3">{number(evaluation.competencyAverage, 2)} / 5<span className="block text-xs text-slate-500">{number(evaluation.scoreSummary?.competencyPoints, 1)} / 60</span></td><td className="p-3">{number(evaluation.behaviorAverage, 2)} / 5<span className="block text-xs text-slate-500">{number(evaluation.scoreSummary?.behaviorPoints, 1)} / 30</span></td><td className="p-3 font-bold text-emerald-800">{number(evaluation.scoreSummary?.totalScore, 2)} / 100</td><td className="p-3">{{ ready_now: 'Ready now', ready_with_coaching: 'Ready with coaching', not_yet_ready: 'Not yet ready' }[evaluation.recommendation] || evaluation.recommendation || '—'}</td><td className="p-3">{evaluation.mentorshipSkill ? 'Yes' : 'No'}</td><td className="max-w-xs whitespace-pre-wrap p-3">{evaluation.strengths || '—'}</td><td className="max-w-xs whitespace-pre-wrap p-3">{evaluation.growthAreas || '—'}</td><td className="p-3">{evaluation.submittedAt ? new Date(evaluation.submittedAt).toLocaleDateString() : '—'}</td></tr>)}</tbody>
+                </table>
+                {!report.data.leadershipEvaluations.length && <p className="p-6 text-center text-sm text-slate-500">No leadership evaluations were found for the selected cohorts.</p>}
+              </div>
+            </section>
+          )}
+
+          {sectionEnabled('mentorshipSkills') && (
+            <section className="space-y-3">
+              <h3 className="text-lg font-bold text-slate-800">Mentorship skills</h3>
+              <p className="text-xs text-slate-500">Trainees marked ready now and recognized by their mentor for mentorship skills.</p>
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="w-full min-w-[900px] text-sm">
+                  <thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="p-3">Trainee</th><th className="p-3">Employee ID</th><th className="p-3">Mentor</th><th className="p-3">Cohort</th><th className="p-3">Score</th><th className="p-3">Attendance</th><th className="p-3">Recognized</th></tr></thead>
+                  <tbody className="divide-y divide-slate-100">{report.data.mentorshipSkills.map((evaluation) => <tr key={evaluation.id}><td className="p-3 font-semibold">{evaluation.traineeName}</td><td className="p-3">{evaluation.traineeEmployeeId || '—'}</td><td className="p-3">{evaluation.mentorName}<span className="block text-xs text-slate-500">{evaluation.mentorEmail}</span></td><td className="p-3">{evaluation.reportCohort?.name || '—'}</td><td className="p-3 font-bold text-emerald-800">{number(evaluation.scoreSummary?.totalScore, 2)} / 100</td><td className="p-3">{number(evaluation.attendance?.attendanceRate, 1)}%</td><td className="p-3">{evaluation.submittedAt ? new Date(evaluation.submittedAt).toLocaleDateString() : '—'}</td></tr>)}</tbody>
+                </table>
+                {!report.data.mentorshipSkills.length && <p className="p-6 text-center text-sm text-slate-500">No trainees have been recognized with mentorship skills in the selected cohorts.</p>}
+              </div>
+            </section>
+          )}
+
           {sectionEnabled('sessions') && (
             <section className="space-y-3">
               <h3 className="text-lg font-bold text-slate-800">Sessions and attendance</h3>
               <div className="overflow-x-auto rounded-xl border border-slate-200">
-                <table className="w-full text-sm"><thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="p-3">Session</th><th className="p-3">Date / Time</th><th className="p-3">Group</th><th className="p-3">Mentor</th><th className="p-3">Status</th><th className="p-3">Present</th><th className="p-3">Absent</th><th className="p-3">Roster</th></tr></thead><tbody className="divide-y divide-slate-100">{report.data.sessions.map((session) => <tr key={session.id}><td className="p-3 font-semibold text-slate-800">{session.title}</td><td className="p-3">{session.sessionDate ? new Date(session.sessionDate).toLocaleDateString() : '—'}<span className="block text-xs text-slate-500">{session.startTime}–{session.endTime}</span></td><td className="p-3">{session.batchName}</td><td className="p-3">{session.mentorName}</td><td className="p-3 capitalize">{session.status?.replace('_', ' ')}</td><td className="p-3 text-emerald-700 font-semibold">{session.attendance.filter((entry) => entry.status === 'present').length}</td><td className="p-3 text-rose-700 font-semibold">{session.attendance.filter((entry) => entry.status === 'absent').length}</td><td className="p-3">{session.attendance.length}</td></tr>)}</tbody></table>
+                <table className="w-full text-sm"><thead className="bg-slate-50 text-left text-xs uppercase text-slate-500"><tr><th className="p-3">Session</th><th className="p-3">Date / Time</th><th className="p-3">Group</th><th className="p-3">Mentor</th><th className="p-3">Status</th><th className="p-3">Present</th><th className="p-3">Late</th><th className="p-3">Absent</th><th className="p-3">Excused</th><th className="p-3">Roster</th></tr></thead><tbody className="divide-y divide-slate-100">{report.data.sessions.map((session) => <tr key={session.id}><td className="p-3 font-semibold text-slate-800">{session.title}</td><td className="p-3">{session.sessionDate ? new Date(session.sessionDate).toLocaleDateString() : '—'}<span className="block text-xs text-slate-500">{session.startTime}–{session.endTime}</span></td><td className="p-3">{session.batchName}</td><td className="p-3">{session.mentorName}</td><td className="p-3 capitalize">{session.status?.replace('_', ' ')}</td><td className="p-3 text-emerald-700 font-semibold">{session.attendance.filter((entry) => entry.status === 'present').length}</td><td className="p-3">{session.attendance.filter((entry) => entry.status === 'late').length}</td><td className="p-3 text-rose-700 font-semibold">{session.attendance.filter((entry) => entry.status === 'absent').length}</td><td className="p-3">{session.attendance.filter((entry) => entry.status === 'excused').length}</td><td className="p-3">{session.attendance.length}</td></tr>)}</tbody></table>
               </div>
               {report.data.sessions.length > 0 && (
                 <div className="space-y-2 pt-2">
