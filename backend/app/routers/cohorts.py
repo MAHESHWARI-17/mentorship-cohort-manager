@@ -1,3 +1,4 @@
+from app.core.readonly import require_open, require_resource_open
 from fastapi import APIRouter, Depends, Query, HTTPException, status
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
@@ -18,7 +19,10 @@ async def create_cohort(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
-    return await CohortService.create_cohort(db, data, current_user["id"])
+    result = await CohortService.create_cohort(db, data, current_user["id"])
+    from app.integrations.service import provision
+    await provision(db, cohort=result.id if hasattr(result, "id") else result["id"])
+    return result
 
 @router.get("", response_model=PaginatedResponse[CohortResponse])
 async def list_cohorts(
@@ -67,6 +71,7 @@ async def update_cohort(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
+    await require_open(db, cohort_id)
     return await CohortService.update_cohort(db, cohort_id, data)
 
 @router.delete("/{cohort_id}")
@@ -75,6 +80,7 @@ async def delete_cohort(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
+    await require_open(db, cohort_id)
     await CohortService.delete_cohort(db, cohort_id)
     return {"success": True, "message": "Cohort and its cohort-specific records deleted"}
 
@@ -94,6 +100,7 @@ async def configure_cohort(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
+    await require_open(db, cohort_id)
     return await CohortService.configure_cohort(db, cohort_id, data)
 
 @router.get("/{cohort_id}/plan")
@@ -158,6 +165,7 @@ async def update_cohort_plan(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
+    await require_open(db, cohort_id)
     return await CohortService.update_cohort_plan(db, cohort_id, data)
 
 @router.post("/{cohort_id}/extend-timeline", response_model=CohortResponse)
@@ -167,6 +175,7 @@ async def extend_cohort_timeline(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
+    await require_open(db, cohort_id)
     return await CohortService.extend_timeline(db, cohort_id, data)
 
 @router.put("/{cohort_id}/feedback-form")
@@ -176,5 +185,6 @@ async def update_cohort_feedback_form(
     db: AsyncIOMotorDatabase = Depends(get_database),
     current_user: dict = Depends(require_admin)
 ):
+    await require_open(db, cohort_id)
     return await CohortService.update_cohort_feedback_form(db, cohort_id, data)
 

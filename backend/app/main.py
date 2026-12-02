@@ -71,6 +71,8 @@ async def validation_exception_handler(request: Request, exc: RequestValidationE
 
 # Include Routers under /api
 api_prefix = settings.API_V1_STR
+from app.routers import integrations
+app.include_router(integrations.router, prefix=api_prefix)
 app.include_router(auth.router, prefix=api_prefix)
 app.include_router(users.router, prefix=api_prefix)
 app.include_router(cohorts.router, prefix=api_prefix)

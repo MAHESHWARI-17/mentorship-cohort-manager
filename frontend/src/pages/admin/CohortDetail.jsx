@@ -1,3 +1,4 @@
+import { blockReadOnly } from "../../components/ReadOnlyGuard";
 import React, { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -658,7 +659,7 @@ export function CohortDetail() {
   ];
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-8" onClickCapture={e => { if (isLocked) blockReadOnly(e); }} onSubmitCapture={e => { if (isLocked) { e.preventDefault(); e.stopPropagation(); } }}>
       {/* Back button & Breadcrumb */}
       <div>
         <Link
@@ -696,19 +697,19 @@ export function CohortDetail() {
 
               {/* Status & Timeline Controls */}
               <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
-                {cohort.status === 'draft' && (
+                {(cohort.status === 'draft' || isLocked) && (
                   <button
-                    onClick={() => statusMutation.mutate('active')}
+                    data-readonly-allow onClick={() => { if (!isLocked || window.confirm('Reopen this cohort and restore editing?')) statusMutation.mutate('active'); }}
                     disabled={statusMutation.isPending}
                     className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-sm flex items-center gap-1.5 transition-all"
                   >
                     <CheckCircle2 className="w-4 h-4" />
-                    <span>Activate Cohort</span>
+                    <span>{isLocked ? "Reopen Cohort" : "Activate Cohort"}</span>
                   </button>
                 )}
                 {cohort.status === 'active' && (
                   <button
-                    onClick={() => statusMutation.mutate('closed')}
+                    onClick={() => { if (window.confirm('Close this cohort? It will become read-only. You can reopen it later.')) statusMutation.mutate('closed'); }}
                     disabled={statusMutation.isPending}
                     className="px-4 py-2 bg-slate-700 hover:bg-slate-800 text-white text-xs font-bold rounded-xl shadow-sm flex items-center gap-1.5 transition-all"
                   >
@@ -722,6 +723,7 @@ export function CohortDetail() {
         </section>
       </div>
 
+      {isLocked && <p className="rounded bg-slate-100 p-3 text-sm">Closed cohort — read-only. Reopen to make changes.</p>}
       {/* Tabs Bar */}
       <div className="flex items-center gap-2 border-b border-slate-200">
         {[
@@ -737,6 +739,7 @@ export function CohortDetail() {
           return (
             <button
               key={tab.key}
+              data-readonly-allow
               onClick={() => setActiveTab(tab.key)}
               className={`pb-3 px-4 text-xs font-bold flex items-center gap-2 border-b-2 transition-all ${
                 isSelected

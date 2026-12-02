@@ -1,3 +1,4 @@
+from app.core.readonly import require_open, require_resource_open
 """
 Session management and attendance tracking endpoints
 """
@@ -97,6 +98,7 @@ async def create_session(
     current_user: dict = Depends(require_mentor),
     db: AsyncIOMotorDatabase = Depends(get_database)
 ):
+    await require_resource_open(db, "batches", data.batchId)
     """
     Create a new training session for a batch
     Only mentors can create sessions in their batches
@@ -508,6 +510,7 @@ async def update_session(
     current_user: dict = Depends(require_mentor),
     db: AsyncIOMotorDatabase = Depends(get_database)
 ):
+    await require_resource_open(db, "sessions", session_id)
     """Update session details (before it starts)"""
     try:
         session = await db.sessions.find_one({"_id": ObjectId(session_id)})
@@ -579,6 +582,7 @@ async def mark_attendance(
     current_user: dict = Depends(require_mentor),
     db: AsyncIOMotorDatabase = Depends(get_database)
 ):
+    await require_resource_open(db, "sessions", session_id)
     """Mark attendance for a session"""
     try:
         session = await db.sessions.find_one({"_id": ObjectId(session_id)})
@@ -735,6 +739,7 @@ async def cancel_session(
     current_user: dict = Depends(require_mentor),
     db: AsyncIOMotorDatabase = Depends(get_database)
 ):
+    await require_resource_open(db, "sessions", session_id)
     """Cancel a future scheduled session while retaining its history."""
     try:
         try:
@@ -769,6 +774,7 @@ async def delete_session(
     current_user: dict = Depends(require_mentor),
     db: AsyncIOMotorDatabase = Depends(get_database)
 ):
+    await require_resource_open(db, "sessions", session_id)
     """Delete only a future scheduled session and its attendance records."""
     try:
         try:

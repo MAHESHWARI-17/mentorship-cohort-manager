@@ -1,3 +1,4 @@
+import { blockReadOnly } from "../../components/ReadOnlyGuard";
 import React, { useState, useEffect } from 'react';
 import { useParams, Link, useSearchParams } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
@@ -259,7 +260,7 @@ export function TraineeDetail() {
   });
 
   return (
-    <div className="space-y-8">
+    <div className="space-y-8" onClickCapture={e => { if (trainee?.cohort?.status === "closed") blockReadOnly(e); }} onSubmitCapture={e => { if (trainee?.cohort?.status === "closed") { e.preventDefault(); e.stopPropagation(); } }}>
       {/* Back button & Trainee Header Card */}
       <div>
         <Link

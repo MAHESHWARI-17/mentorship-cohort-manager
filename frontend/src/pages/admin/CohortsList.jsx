@@ -410,7 +410,7 @@ export function CohortsList() {
                       <div className="flex items-center gap-2"><div className="h-1.5 w-20 overflow-hidden rounded bg-slate-200"><div className="h-full rounded bg-emerald-600" style={{ width: `${progress}%` }} /></div><span className="tabular-nums text-slate-700">{progress}%</span></div>
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
-                      <button onClick={(event) => handleOpenEdit(event, cohort)} className="mr-3 font-medium text-slate-600 hover:text-slate-900">Edit</button>
+                      <button disabled={cohort.status === "closed"} onClick={(event) => handleOpenEdit(event, cohort)} className="mr-3 font-medium text-slate-600 hover:text-slate-900">Edit</button>
                       <Link to={`/admin/cohorts/${cohort.id}`} className="font-semibold text-emerald-700 hover:text-emerald-900">Open cohort →</Link>
                     </td>
                   </tr>

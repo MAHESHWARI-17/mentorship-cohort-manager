@@ -1,3 +1,4 @@
+import MicrosoftDrafts from "../../components/MicrosoftDrafts";
 import React, { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import api from '../../api/client';
@@ -11,6 +12,8 @@ export default function SessionScheduling() {
   const { showToast } = useToast();
   const queryClient = useQueryClient();
 
+  const [prepareOutlook,setPrepareOutlook]=useState(false);
+  const [preparedId,setPreparedId]=useState(null);
   const [batchId, setBatchId] = useState('');
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [selectedSession, setSelectedSession] = useState(null);
@@ -53,7 +56,9 @@ export default function SessionScheduling() {
         sessionDate,
       });
     },
-    onSuccess: () => {
+    onSuccess: (response) => {
+      if (prepareOutlook) setPreparedId(response.data.id);
+      setPrepareOutlook(false);
       queryClient.invalidateQueries({ queryKey: ['sessionsList'] });
       showToast('Session created successfully!', 'success');
       setShowCreateModal(false);
@@ -151,6 +156,7 @@ export default function SessionScheduling() {
             <div className="sessions-list">
               {sessions.map((session) => (
                 <Card key={session.id} clickable>
+                  <MicrosoftDrafts kind={session.status === "cancelled" ? "cancel" : "calendar"} id={session.id} auto={preparedId===session.id} />
                   <div className="session-item">
                     <div className="session-header">
                       <div>
@@ -327,7 +333,8 @@ export default function SessionScheduling() {
             )}
           </div>
 
-          <div className="modal-actions">
+          <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={prepareOutlook} onChange={e=>setPrepareOutlook(e.target.checked)} /> Prepare Outlook Calendar Invitation (manual send)</label>
+<div className="modal-actions">
             <button
               type="button"
               className="btn btn-secondary"

@@ -209,7 +209,7 @@ class CohortService:
         query = {"_id": {"$in": [ObjectId(cid) for cid in allowed_cohort_ids if ObjectId.is_valid(cid)]}} if allowed_cohort_ids is not None else {}
 
         skip = (page - 1) * limit
-        cursor = db.cohorts.find(query).sort("createdAt", -1).skip(skip).limit(limit)
+        cursor = db.cohorts.aggregate([{"$match": query}, {"$addFields": {"_closedSort": {"$cond": [{"$eq": ["$status", "closed"]}, 1, 0]}}}, {"$sort": {"_closedSort": 1, "createdAt": -1, "_id": 1}}, {"$skip": skip}, {"$limit": limit}, {"$unset": "_closedSort"}])
         items = []
         async for doc in cursor:
             cohort_id = str(doc["_id"])
@@ -295,7 +295,9 @@ class CohortService:
     async def update_status(db: AsyncIOMotorDatabase, cohort_id: str, new_status: CohortStatus) -> dict:
         cohort = await CohortService.get_cohort_by_id(db, cohort_id)
         
-        if new_status == CohortStatus.ACTIVE:
+        if cohort.get("status") == CohortStatus.CLOSED.value and new_status not in (CohortStatus.ACTIVE, CohortStatus.CLOSED):
+            raise HTTPException(409, "Reopen the closed cohort as active first")
+        if new_status == CohortStatus.ACTIVE and cohort.get("status") != CohortStatus.CLOSED.value:
             if not cohort.get("trainingPlanId") or not cohort.get("feedbackFormId"):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
