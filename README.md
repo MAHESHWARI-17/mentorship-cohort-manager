@@ -60,6 +60,19 @@ python seed.py
 
 **Warning:** the seed script clears and recreates application collections in its configured database. Use it only with a disposable development database or after making a backup. Never point it at production or valuable Atlas data.
 
+### Local demo login accounts
+
+These accounts are created by `backend/seed.py`. They are available only after seeding the local demo database and are intended for development demonstrations:
+
+| Role | Email | Password |
+| --- | --- | --- |
+| Admin | `admin@example.com` | `Admin@123` |
+| Mentor (Sarah Jenkins) | `sarah.jenkins@mphasis.com` | `Mentor@123` |
+| Nominator | `nominator@mphasis.com` | `Nominator@123` |
+| Nominator (West) | `nominator.west@mphasis.com` | `Nominator@123` |
+
+The other seeded mentor accounts also use `Mentor@123`; their emails are listed in `backend/seed.py`. These sample credentials are public and must never be used in production. Change or remove them before deploying any seeded database.
+
 The dedicated demo nominator helper is `backend/create_demo_nominator.py`; its usage is described in [DOCKER.md](DOCKER.md).
 
 ## Mentor leadership evaluation
