@@ -7,10 +7,11 @@ import { Modal } from './Modal';
 import { Badge } from './Badge';
 
 /**
- * Bulk assign selected pool trainees to one open (non-closed) cohort.
- * Trainees already in a cohort are shown as excluded and are never moved in bulk.
+ * Bulk assign selected nominees (trainees or mentors) to one or more open (non-closed) cohorts.
+ * - Trainees: assigned to single cohort (pool trainees only, those already in cohort are excluded)
+ * - Mentors: can be assigned to multiple cohorts (shows existing assignments and allows adding more)
  */
-export function BulkAssignCohortModal({ isOpen, onClose, selectedRows = [], onDone }) {
+export function BulkAssignCohortModal({ kind = 'trainee', isOpen, onClose, selectedRows = [], onDone }) {
   const queryClient = useQueryClient();
   const { showToast } = useToast();
 
@@ -45,18 +46,24 @@ export function BulkAssignCohortModal({ isOpen, onClose, selectedRows = [], onDo
   );
 
   const eligibleRows = useMemo(
-    () => selectedRows.filter((row) => !row.cohortId),
-    [selectedRows]
+    () => kind === 'mentor' 
+      ? selectedRows 
+      : selectedRows.filter((row) => !row.cohortId),
+    [selectedRows, kind]
   );
   const alreadyAssignedRows = useMemo(
-    () => selectedRows.filter((row) => !!row.cohortId),
-    [selectedRows]
+    () => kind === 'mentor'
+      ? [] 
+      : selectedRows.filter((row) => !!row.cohortId),
+    [selectedRows, kind]
   );
 
   const assignMutation = useMutation({
     mutationFn: async () => {
-      const ids = eligibleRows.map((row) => row.id);
-      const res = await api.post(`/cohorts/${selectedCohortId}/trainees/allocate`, { ids });
+      const ids = kind === 'mentor' 
+        ? selectedRows.map((row) => row.id) 
+        : eligibleRows.map((row) => row.id);
+      const res = await api.post(`/cohorts/${selectedCohortId}/${kind}s/allocate`, { ids });
       return res.data;
     },
     onMutate: () => {
@@ -67,11 +74,14 @@ export function BulkAssignCohortModal({ isOpen, onClose, selectedRows = [], onDo
       queryClient.invalidateQueries({ queryKey: ['nomineePool'] });
       queryClient.invalidateQueries({ queryKey: ['cohorts'] });
       queryClient.invalidateQueries({ queryKey: ['cohort', selectedCohortId] });
-      queryClient.invalidateQueries({ queryKey: ['cohortTrainees', selectedCohortId] });
+      kind === 'trainee' && queryClient.invalidateQueries({ queryKey: ['cohortTrainees', selectedCohortId] });
+      kind === 'mentor' && queryClient.invalidateQueries({ queryKey: ['cohortMentors', selectedCohortId] });
       setResultData(data);
       setStep('result');
+      const count = data.allocated ?? data.summary?.assigned ?? 0;
+      const pluralKind = kind === 'mentor' ? 'mentor' : 'trainee';
       showToast(
-        `${data.allocated} trainee${data.allocated === 1 ? '' : 's'} assigned to ${data.cohortName || selectedCohort?.name || 'cohort'}`
+        `${count} ${pluralKind}${count === 1 ? '' : 's'} assigned to ${data.cohortName || selectedCohort?.name || 'cohort'}`
       );
     },
     onError: (err) => {
@@ -102,7 +112,7 @@ export function BulkAssignCohortModal({ isOpen, onClose, selectedRows = [], onDo
     <Modal
       isOpen={isOpen}
       onClose={handleClose}
-      title="Bulk Assign Trainees to Cohort"
+      title={`Bulk Assign ${kind === 'mentor' ? 'Mentors' : 'Trainees'} to Cohort`}
       maxWidth="max-w-3xl"
     >
       <div className="space-y-5">
@@ -215,7 +225,7 @@ export function BulkAssignCohortModal({ isOpen, onClose, selectedRows = [], onDo
 
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4">
               <span className="text-xs text-slate-500">
-                {eligibleRows.length} eligible trainee{eligibleRows.length === 1 ? '' : 's'}
+                {eligibleRows.length} eligible {kind}{eligibleRows.length === 1 ? '' : 's'}
                 {alreadyAssignedRows.length > 0 ? ` · ${alreadyAssignedRows.length} excluded` : ''}
               </span>
               <div className="flex gap-2">
@@ -251,13 +261,13 @@ export function BulkAssignCohortModal({ isOpen, onClose, selectedRows = [], onDo
               </div>
               <div className="space-y-1">
                 <h4 className="text-base font-bold text-slate-900">
-                  Assign {eligibleRows.length} trainee{eligibleRows.length === 1 ? '' : 's'} to{' '}
+                  Assign {eligibleRows.length} {kind}{eligibleRows.length === 1 ? '' : 's'} to{' '}
                   {selectedCohort.name}?
                 </h4>
                 <p className="text-xs text-slate-600">
-                  {eligibleRows.length} eligible trainee{eligibleRows.length === 1 ? '' : 's'} will be added.
+                  {eligibleRows.length} eligible {kind}{eligibleRows.length === 1 ? '' : 's'} will be added.
                   {alreadyAssignedRows.length > 0 &&
-                    ` ${alreadyAssignedRows.length} already-assigned trainee${alreadyAssignedRows.length === 1 ? '' : 's'} will be skipped.`}
+                    ` ${alreadyAssignedRows.length} already-assigned ${kind}${alreadyAssignedRows.length === 1 ? '' : 's'} will be skipped.`}
                 </p>
               </div>
             </div>
@@ -328,7 +338,7 @@ export function BulkAssignCohortModal({ isOpen, onClose, selectedRows = [], onDo
                   <table className="w-full text-left text-xs">
                     <thead className="bg-slate-50 text-[11px] uppercase text-slate-500">
                       <tr>
-                        <th className="px-3.5 py-2.5">Trainee</th>
+                        <th className="px-3.5 py-2.5">{kind === 'mentor' ? 'Mentor' : 'Trainee'}</th>
                         <th className="px-3.5 py-2.5">Code</th>
                         <th className="px-3.5 py-2.5">Reason</th>
                       </tr>

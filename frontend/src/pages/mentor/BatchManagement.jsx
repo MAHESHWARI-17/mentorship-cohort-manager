@@ -14,15 +14,6 @@ import '../../styles/BatchManagement.css';
 
 const MISSING_LOCATION = '__missing_location__';
 
-const isFutureScheduledSession = (session) => {
-  if (!['scheduled', 'upcoming'].includes(String(session.status || '').toLowerCase())) return false;
-  const date = new Date(session.sessionDate);
-  if (Number.isNaN(date.getTime())) return false;
-  const [hours, minutes] = String(session.startTime || '00:00').split(':').map(Number);
-  date.setHours(hours || 0, minutes || 0, 0, 0);
-  return date.getTime() > Date.now();
-};
-
 // Table columns shared by both "choose trainees" pickers
 const pickerColumns = [
   { key: 'name', header: 'Trainee', render: (trainee) => <PersonCell primary={trainee.name} secondary={trainee.email} /> },
@@ -45,6 +36,9 @@ export default function BatchManagement() {
   const [showDetailModal, setShowDetailModal] = useState(false);
   const [selectedBatch, setSelectedBatch] = useState(null);
   const [selectedSession, setSelectedSession] = useState(null);
+  const [sessionToCancel, setSessionToCancel] = useState(null);
+  const [cancelNotifyOutlook, setCancelNotifyOutlook] = useState(false);
+  const [sessionToDelete, setSessionToDelete] = useState(null);
   const [showCreateSessionModal, setShowCreateSessionModal] = useState(false);
   const [showAttendanceModal, setShowAttendanceModal] = useState(false);
   const [attendanceStatuses, setAttendanceStatuses] = useState({});
@@ -63,7 +57,6 @@ export default function BatchManagement() {
     endTime: '10:00',
     format: 'online',
     location: '',
-    meetingLink: '',
   });
 
   const {
@@ -298,16 +291,20 @@ export default function BatchManagement() {
       if (notify) {
         try {
           const {data} = await api.post(`/integrations/prepare/cancel/${session.id}`);
-          const url = data[0]?.url;
+          const rawUrl = Array.isArray(data) ? data[0]?.url : data?.url;
+          const url = rawUrl ? rawUrl.replace(/\+/g, '%20') : '';
           if (!url) throw new Error('No Outlook link');
           if (popup && !popup.closed) popup.location.href = url;
-          else showToast('Outlook popup blocked. Open the cancellation email from the session card.', 'error');
-        } catch (error) { popup?.close(); showToast('Session cancelled. Outlook preparation failed; retry from Session History.', 'error'); }
+          else window.open(url, '_blank', 'noopener,noreferrer');
+        } catch (error) { popup?.close(); showToast(error.response?.data?.detail || 'Session cancelled. Outlook preparation failed; retry from the session card.', 'error'); }
       }
     },
     onSuccess: async () => {
+      setSessionToCancel(null);
+      setCancelNotifyOutlook(false);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['batchSessions', selectedBatch?.id] }),
+        queryClient.invalidateQueries({ queryKey: ['mentorSessionHistory'] }),
         queryClient.invalidateQueries({ queryKey: ['sessionDetails'] }),
         queryClient.invalidateQueries({ queryKey: ['adminCohortSessionOverview', cohortId] }),
       ]);
@@ -319,8 +316,10 @@ export default function BatchManagement() {
   const deleteSessionMutation = useMutation({
     mutationFn: async (session) => api.delete(`/sessions/${session.id}`),
     onSuccess: async () => {
+      setSessionToDelete(null);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['batchSessions', selectedBatch?.id] }),
+        queryClient.invalidateQueries({ queryKey: ['mentorSessionHistory'] }),
         queryClient.invalidateQueries({ queryKey: ['sessionDetails'] }),
         queryClient.invalidateQueries({ queryKey: ['adminCohortSessionOverview', cohortId] }),
       ]);
@@ -335,13 +334,13 @@ export default function BatchManagement() {
       ...data,
       sessionDate: new Date(`${data.sessionDate}T${data.startTime}:00`).toISOString(),
       location: data.format === 'online' ? '' : data.location,
-      meetingLink: data.format === 'in-person' ? '' : data.meetingLink,
     }),
     onSuccess: async (response) => {
       if (prepareOutlook) {
         try {
           const prepared = await api.post(`/integrations/prepare/calendar/${response.data.id}`);
-          const eventUrl = Array.isArray(prepared.data) ? prepared.data[0]?.url : prepared.data?.url;
+          const rawUrl = Array.isArray(prepared.data) ? prepared.data[0]?.url : prepared.data?.url;
+          const eventUrl = rawUrl ? rawUrl.replace(/\+/g, '%20') : '';
           if (eventUrl && outlookWindowRef.current && !outlookWindowRef.current.closed) {
             outlookWindowRef.current.location.href = eventUrl;
           } else if (eventUrl) {
@@ -358,6 +357,7 @@ export default function BatchManagement() {
       setPrepareOutlook(false);
       await Promise.all([
         queryClient.invalidateQueries({ queryKey: ['batchSessions', selectedBatch?.id] }),
+        queryClient.invalidateQueries({ queryKey: ['mentorSessionHistory'] }),
         queryClient.invalidateQueries({ queryKey: ['adminCohortSessionOverview', cohortId] }),
       ]);
       setShowCreateSessionModal(false);
@@ -369,7 +369,6 @@ export default function BatchManagement() {
         endTime: '10:00',
         format: 'online',
         location: '',
-        meetingLink: '',
       });
       showToast('Session scheduled successfully', 'success');
     },
@@ -755,18 +754,21 @@ export default function BatchManagement() {
                     <p className="batch-trainee-empty">No sessions scheduled for this batch yet.</p>
                   ) : (
                     <div className="batch-sessions-list">
-                      {batchSessions.map((session) => (
+                      {batchSessions.map((session) => {
+                        const isCancelled = session.status === 'cancelled';
+                        const isCompleted = session.status === 'completed';
+                        return (
                         <article
                           key={session.id}
-                          className="batch-session-item batch-session-item-clickable"
-                          role="button"
-                          tabIndex={0}
-                          aria-label={`Open attendance for ${session.title}`}
-                          onClick={() => {
+                          className={`batch-session-item ${isCancelled ? '' : 'batch-session-item-clickable'}`}
+                          role={isCancelled ? undefined : 'button'}
+                          tabIndex={isCancelled ? undefined : 0}
+                          aria-label={isCancelled ? undefined : `Open attendance for ${session.title}`}
+                          onClick={isCancelled ? undefined : () => {
                             setSelectedSession(session);
                             setShowAttendanceModal(true);
                           }}
-                          onKeyDown={(event) => {
+                          onKeyDown={isCancelled ? undefined : (event) => {
                             if (event.key === 'Enter' || event.key === ' ') {
                               event.preventDefault();
                               setSelectedSession(session);
@@ -776,7 +778,9 @@ export default function BatchManagement() {
                         >
                           <div className="batch-session-info">
                             <strong>{session.title}</strong>
-                            <MicrosoftDrafts kind={session.status === "cancelled" ? "cancel" : "calendar"} id={session.id} auto={false} />
+                            {!isCompleted && (
+                              <MicrosoftDrafts kind={isCancelled ? "cancel" : "calendar"} id={session.id} auto={false} />
+                            )}
                             <span>
                               {new Date(session.sessionDate).toLocaleDateString()} · {session.startTime}–{session.endTime}
                             </span>
@@ -789,40 +793,32 @@ export default function BatchManagement() {
                                 {session.location ? ` · ${session.location}` : ''}
                               </span>
                             )}
-                            <span className={`inline-flex w-fit rounded-full px-2 py-1 text-xs font-semibold ${session.status === 'completed' ? 'bg-emerald-100 text-emerald-700' : session.status === 'cancelled' ? 'bg-rose-100 text-rose-700' : 'bg-blue-100 text-blue-700'}`}>
+                            <span className={`inline-flex w-fit rounded-full px-2 py-1 text-xs font-semibold ${isCompleted ? 'bg-emerald-100 text-emerald-700' : isCancelled ? 'bg-rose-100 text-rose-700' : 'bg-blue-100 text-blue-700'}`}>
                               {String(session.status || 'scheduled').replaceAll('_', ' ')}
                             </span>
-                            {session.meetingLink && (
-                              <a href={session.meetingLink} target="_blank" rel="noopener noreferrer" className="batch-session-link" onClick={(event) => event.stopPropagation()}>
-                                Open meeting link
-                              </a>
+                            {isCancelled && (
+                              <span className="text-xs text-rose-700">Attendance cannot be marked for cancelled sessions.</span>
                             )}
-                            
-                            {isFutureScheduledSession(session) && (
+                            {!isCompleted && (
                               <div className="mt-2 flex flex-wrap gap-2" onClick={(event) => event.stopPropagation()}>
-                                <button
-                                  type="button"
-                                  className="btn btn-secondary"
-                                  disabled={cancelSessionMutation.isPending || deleteSessionMutation.isPending}
-                                  onClick={() => {
-                                    if (window.confirm(`Cancel the upcoming session "${session.title}"? It will remain visible in session history as Cancelled.`)) {
-                                      const notify = window.confirm('Prepare an Outlook cancellation email for the original trainees?');
-                                      const popup = notify ? window.open('about:blank', '_blank') : null;
-                                      cancelSessionMutation.mutate({session, notify, popup});
-                                    }
-                                  }}
-                                >
-                                  <Ban className="mr-1 h-4 w-4" /> Cancel Session
-                                </button>
+                                {!isCancelled && (
+                                  <button
+                                    type="button"
+                                    className="btn btn-secondary"
+                                    disabled={cancelSessionMutation.isPending || deleteSessionMutation.isPending}
+                                    onClick={() => {
+                                      setCancelNotifyOutlook(false);
+                                      setSessionToCancel(session);
+                                    }}
+                                  >
+                                    <Ban className="mr-1 h-4 w-4" /> Cancel Session
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   className="btn btn-danger"
                                   disabled={cancelSessionMutation.isPending || deleteSessionMutation.isPending}
-                                  onClick={() => {
-                                    if (window.confirm(`Permanently delete the upcoming session "${session.title}"? This cannot be undone.`)) {
-                                      deleteSessionMutation.mutate(session);
-                                    }
-                                  }}
+                                  onClick={() => setSessionToDelete(session)}
                                 >
                                   <Trash2 className="mr-1 h-4 w-4" /> Delete Session
                                 </button>
@@ -830,7 +826,8 @@ export default function BatchManagement() {
                             )}
                           </div>
                         </article>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -1055,18 +1052,6 @@ export default function BatchManagement() {
                 />
               </div>
             )}
-            {sessionFormData.format !== 'in-person' && (
-              <div className="form-group">
-                <label htmlFor="new-session-link">Meeting link</label>
-                <input
-                  id="new-session-link"
-                  type="url"
-                  value={sessionFormData.meetingLink}
-                  onChange={(event) => setSessionFormData({ ...sessionFormData, meetingLink: event.target.value })}
-                  placeholder="https://..."
-                />
-              </div>
-            )}
           </div>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={prepareOutlook} onChange={e=>setPrepareOutlook(e.target.checked)} /> Prepare Outlook Calendar Invitation (manual send)</label>
 <div className="modal-actions">
@@ -1090,6 +1075,24 @@ export default function BatchManagement() {
       >
         {attendanceLoading ? (
           <p className="loading-text">Loading the session roster...</p>
+        ) : attendanceSession?.status === 'cancelled' ? (
+          <div className="space-y-4">
+            <p className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+              This session is cancelled. Attendance cannot be marked for a cancelled session.
+            </p>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => {
+                  setShowAttendanceModal(false);
+                  setSelectedSession(null);
+                }}
+              >
+                Close
+              </button>
+            </div>
+          </div>
         ) : attendanceSession?.roster?.length ? (
           <div className="session-attendance-form">
             <p className="session-attendance-date">
@@ -1140,6 +1143,7 @@ export default function BatchManagement() {
                 className="btn btn-primary"
                 disabled={
                   markAttendanceMutation.isPending
+                  || attendanceSession.status === 'cancelled'
                   || attendanceSession.roster.some((trainee) => !attendanceStatuses[trainee.traineeId])
                 }
                 onClick={() => markAttendanceMutation.mutate()}
@@ -1150,6 +1154,100 @@ export default function BatchManagement() {
           </div>
         ) : (
           <p className="batch-trainee-empty">Could not load the session roster.</p>
+        )}
+      </Modal>
+
+      <Modal
+        isOpen={!!sessionToCancel}
+        onClose={() => {
+          if (!cancelSessionMutation.isPending) {
+            setSessionToCancel(null);
+            setCancelNotifyOutlook(false);
+          }
+        }}
+        title="Cancel Session"
+      >
+        {sessionToCancel && (
+          <div className="space-y-4">
+            <p className="text-sm text-slate-600">
+              Cancel <strong className="text-slate-900">{sessionToCancel.title}</strong> ({new Date(sessionToCancel.sessionDate).toLocaleDateString()} · {sessionToCancel.startTime}–{sessionToCancel.endTime})? It will remain in session history as Cancelled, and attendance cannot be marked for it.
+            </p>
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={cancelNotifyOutlook}
+                onChange={(event) => setCancelNotifyOutlook(event.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-500"
+              />
+              Send cancellation email to trainees via Outlook (manual send)
+            </label>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={cancelSessionMutation.isPending}
+                onClick={() => {
+                  setSessionToCancel(null);
+                  setCancelNotifyOutlook(false);
+                }}
+              >
+                Keep Session
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={cancelSessionMutation.isPending}
+                onClick={() => {
+                  const popup = cancelNotifyOutlook ? window.open('about:blank', '_blank') : null;
+                  if (popup) {
+                    popup.document.title = 'Preparing Outlook cancellation email…';
+                    popup.document.body.innerHTML = '<p style="font-family:Arial;padding:24px">Preparing your Outlook cancellation email…</p>';
+                  }
+                  cancelSessionMutation.mutate({
+                    session: sessionToCancel,
+                    notify: cancelNotifyOutlook,
+                    popup,
+                  });
+                }}
+              >
+                {cancelSessionMutation.isPending ? 'Cancelling…' : 'Confirm Cancel'}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        isOpen={!!sessionToDelete}
+        onClose={() => {
+          if (!deleteSessionMutation.isPending) setSessionToDelete(null);
+        }}
+        title="Delete Session"
+      >
+        {sessionToDelete && (
+          <div className="space-y-4">
+            <p className="text-sm text-slate-600">
+              Permanently delete <strong className="text-slate-900">{sessionToDelete.title}</strong> ({new Date(sessionToDelete.sessionDate).toLocaleDateString()} · {sessionToDelete.startTime}–{sessionToDelete.endTime})? This cannot be undone.
+            </p>
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={deleteSessionMutation.isPending}
+                onClick={() => setSessionToDelete(null)}
+              >
+                Keep Session
+              </button>
+              <button
+                type="button"
+                className="btn btn-danger"
+                disabled={deleteSessionMutation.isPending}
+                onClick={() => deleteSessionMutation.mutate(sessionToDelete)}
+              >
+                {deleteSessionMutation.isPending ? 'Deleting…' : 'Delete Session'}
+              </button>
+            </div>
+          </div>
         )}
       </Modal>
     </div>

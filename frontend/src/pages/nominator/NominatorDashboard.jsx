@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Award, Download, Pencil, Search, Upload, Users } from 'lucide-react';
+import { Award, Download, Pencil, Search, Trash2, Upload, Users } from 'lucide-react';
 import api from '../../api/client';
 import { useToast } from '../../context/ToastContext';
 import { Card, CardHeader, CardTitle, CardBody } from '../../components/Card';
@@ -28,6 +28,7 @@ export default function NominatorDashboard() {
   const [page, setPage] = useState(1);
   const [limit, setLimit] = useState(10);
   const [editingNominee, setEditingNominee] = useState(null);
+  const [deletingNominee, setDeletingNominee] = useState(null);
   const [isBulkOpen, setIsBulkOpen] = useState(false);
   const [isDownloadingTemplate, setIsDownloadingTemplate] = useState(false);
   const debouncedSearch = useDebouncedValue(search);
@@ -36,6 +37,7 @@ export default function NominatorDashboard() {
     setSearch('');
     setPage(1);
     setEditingNominee(null);
+    setDeletingNominee(null);
     setIsBulkOpen(false);
   }, [activeTab]);
   useEffect(() => setPage(1), [debouncedSearch, limit]);
@@ -80,6 +82,23 @@ export default function NominatorDashboard() {
     },
   });
 
+  const deleteMutation = useMutation({
+    mutationFn: async (nominee) => (await api.delete(`/nominations/mine/${kind}s/${nominee.id}`)).data,
+    onSuccess: () => {
+      setDeletingNominee(null);
+      if ((nominees?.items?.length || 0) <= 1 && page > 1) {
+        setPage((current) => Math.max(1, current - 1));
+      }
+      queryClient.invalidateQueries({ queryKey: ['myNominees'] });
+      queryClient.invalidateQueries({ queryKey: ['nominatorDashboard'] });
+      showToast(`${kind === 'trainee' ? 'Trainee' : 'Mentor'} deleted successfully`);
+    },
+    onError: (err) => {
+      const detail = err.response?.data?.detail;
+      showToast(typeof detail === 'string' ? detail : `Failed to delete ${kind}`, 'error');
+    },
+  });
+
   const columns = [
     { key: 'name', header: kind === 'trainee' ? 'Trainee' : 'Mentor', render: (row) => <PersonCell primary={row.name} secondary={row.email} /> },
     { key: 'employeeId', header: 'Employee ID', render: (row) => <span className="font-mono text-xs bg-slate-100 px-2 py-0.5 rounded">{row.employeeId || '—'}</span> },
@@ -90,14 +109,24 @@ export default function NominatorDashboard() {
       key: 'actions',
       header: 'Actions',
       render: (row) => (
-        <button
-          type="button"
-          onClick={() => setEditingNominee(row)}
-          aria-label={`Edit ${row.name}`}
-          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-50"
-        >
-          <Pencil className="h-3.5 w-3.5" />Edit
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setEditingNominee(row)}
+            aria-label={`Edit ${row.name}`}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-50"
+          >
+            <Pencil className="h-3.5 w-3.5" />Edit
+          </button>
+          <button
+            type="button"
+            onClick={() => setDeletingNominee(row)}
+            aria-label={`Delete ${row.name}`}
+            className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-2 text-xs font-bold text-rose-700 hover:bg-rose-50"
+          >
+            <Trash2 className="h-3.5 w-3.5" />Delete
+          </button>
+        </div>
       ),
     },
   ];
@@ -243,6 +272,39 @@ export default function NominatorDashboard() {
           queryClient.invalidateQueries({ queryKey: ['nominatorDashboard'] });
         }}
       />
+
+      <Modal
+        isOpen={!!deletingNominee}
+        onClose={() => { if (!deleteMutation.isPending) setDeletingNominee(null); }}
+        title={`Delete ${kind === 'trainee' ? 'Trainee' : 'Mentor'}`}
+        maxWidth="max-w-md"
+      >
+        {deletingNominee && (
+          <div className="space-y-4">
+            <p className="text-sm text-slate-600">
+              Are you sure you want to delete <strong className="text-slate-900">{deletingNominee.name}</strong> ({deletingNominee.email}) from your nominations?
+            </p>
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                disabled={deleteMutation.isPending}
+                onClick={() => setDeletingNominee(null)}
+                className="rounded-xl px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleteMutation.isPending}
+                onClick={() => deleteMutation.mutate(deletingNominee)}
+                className="rounded-xl bg-rose-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {deleteMutation.isPending ? 'Deleting…' : `Delete ${kind === 'trainee' ? 'Trainee' : 'Mentor'}`}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

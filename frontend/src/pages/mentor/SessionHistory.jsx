@@ -2,7 +2,7 @@ import MicrosoftDrafts from "../../components/MicrosoftDrafts";
 import React, { useEffect, useMemo, useState } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, CalendarDays, Clock3, MapPin, Video, Users, ChevronDown } from 'lucide-react';
+import { ArrowLeft, Ban, CalendarDays, Clock3, MapPin, Trash2, Video, Users, ChevronDown } from 'lucide-react';
 import api from '../../api/client';
 import { Modal } from '../../components/Modal';
 import { DataTable, PersonCell } from '../../components/DataTable';
@@ -11,14 +11,12 @@ import { requireArrayResponse, unwrapArrayResponse } from '../../utils/arrayResp
 
 const statusStyles = {
   scheduled: 'bg-blue-50 text-blue-700 border-blue-200',
-  in_progress: 'bg-amber-50 text-amber-700 border-amber-200',
   completed: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   cancelled: 'bg-rose-50 text-rose-700 border-rose-200',
 };
 
 const statusBadgeClass = {
   scheduled: 'bg-blue-50 text-blue-700',
-  in_progress: 'bg-amber-50 text-amber-700',
   completed: 'bg-emerald-50 text-emerald-700',
   cancelled: 'bg-rose-50 text-rose-700',
 };
@@ -48,6 +46,9 @@ export default function SessionHistory() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [expandedSessionId, setExpandedSessionId] = useState(null);
   const [attendanceStatuses, setAttendanceStatuses] = useState({});
+  const [sessionToCancel, setSessionToCancel] = useState(null);
+  const [cancelNotifyOutlook, setCancelNotifyOutlook] = useState(false);
+  const [sessionToDelete, setSessionToDelete] = useState(null);
 
   const { data: sessions = [], isLoading, isError, error: sessionsError, refetch: refetchSessions } = useQuery({
     queryKey: ['mentorSessionHistory', cohortId],
@@ -95,6 +96,58 @@ export default function SessionHistory() {
       showToast('Attendance saved', 'success');
     },
     onError: (error) => showToast(error.response?.data?.detail || 'Could not save attendance', 'error'),
+  });
+
+  const cancelSessionMutation = useMutation({
+    mutationFn: async ({ session, notify, popup }) => {
+      try {
+        await api.post(`/sessions/${session.id}/cancel`);
+      } catch (err) {
+        popup?.close();
+        throw err;
+      }
+      if (notify) {
+        try {
+          const { data } = await api.post(`/integrations/prepare/cancel/${session.id}`);
+          const rawUrl = Array.isArray(data) ? data[0]?.url : data?.url;
+          const url = rawUrl ? rawUrl.replace(/\+/g, '%20') : '';
+          if (!url) throw new Error('No Outlook link');
+          if (popup && !popup.closed) popup.location.href = url;
+          else window.open(url, '_blank', 'noopener,noreferrer');
+        } catch (err) {
+          popup?.close();
+          showToast(err.response?.data?.detail || 'Session cancelled. Outlook preparation failed; retry from the session row.', 'error');
+        }
+      }
+    },
+    onSuccess: async () => {
+      setSessionToCancel(null);
+      setCancelNotifyOutlook(false);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['mentorSessionHistory'] }),
+        queryClient.invalidateQueries({ queryKey: ['batchSessions'] }),
+        queryClient.invalidateQueries({ queryKey: ['sessionDetails'] }),
+        queryClient.invalidateQueries({ queryKey: ['adminCohortSessionOverview'] }),
+      ]);
+      showToast('Session cancelled successfully', 'success');
+    },
+    onError: (err) => showToast(err.response?.data?.detail || 'Failed to cancel session', 'error'),
+  });
+
+  const deleteSessionMutation = useMutation({
+    mutationFn: async (session) => api.delete(`/sessions/${session.id}`),
+    onSuccess: async (_res, session) => {
+      if (expandedSessionId === session.id) setExpandedSessionId(null);
+      setSessionToDelete(null);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: ['mentorSessionHistory'] }),
+        queryClient.invalidateQueries({ queryKey: ['batchSessions'] }),
+        queryClient.invalidateQueries({ queryKey: ['sessionDetails'] }),
+        queryClient.invalidateQueries({ queryKey: ['adminCohortSessionOverview'] }),
+      ]);
+      showToast('Session deleted successfully', 'success');
+    },
+    onError: (err) => showToast(err.response?.data?.detail || 'Failed to delete session', 'error'),
   });
 
   const filteredSessions = useMemo(() => {
@@ -162,7 +215,6 @@ export default function SessionHistory() {
           >
             <option value="all">All</option>
             <option value="scheduled">Scheduled</option>
-            <option value="in_progress">In progress</option>
             <option value="completed">Completed</option>
             <option value="cancelled">Cancelled</option>
           </select>
@@ -223,16 +275,24 @@ export default function SessionHistory() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredSessions.map((session) => (
+                {filteredSessions.map((session) => {
+                  const isCancelled = session.status === 'cancelled';
+                  const isCompleted = session.status === 'completed';
+                  return (
                   <tr
                     key={session.id}
-                    className="hover:bg-slate-50/70 cursor-pointer"
-                    onClick={() => setExpandedSessionId(session.id)}
+                    className={isCancelled ? 'hover:bg-slate-50/70' : 'hover:bg-slate-50/70 cursor-pointer'}
+                    onClick={isCancelled ? undefined : () => setExpandedSessionId(session.id)}
                   >
                     <td className="px-4 py-2 tabular-nums text-slate-600 text-xs whitespace-nowrap">
                       {formatDateShort(session.sessionDate)}
                     </td>
-                    <td className="px-4 py-2 font-semibold text-slate-800">{session.title}<MicrosoftDrafts kind={session.status === "cancelled" ? "cancel" : "calendar"} id={session.id} /></td>
+                    <td className="px-4 py-2 font-semibold text-slate-800">
+                      {session.title}
+                      {!isCompleted && (
+                        <MicrosoftDrafts kind={isCancelled ? "cancel" : "calendar"} id={session.id} />
+                      )}
+                    </td>
                     <td className="px-4 py-2 text-slate-600 text-xs">{session.batchName || '—'}</td>
                     <td className="px-4 py-2 text-xs text-slate-500 capitalize">
                       {session.format === 'in-person' && session.location ? (
@@ -265,16 +325,45 @@ export default function SessionHistory() {
                         {(session.status || 'unknown').replace('_', ' ')}
                       </span>
                     </td>
-                    <td className="px-4 py-2 text-right" onClick={(e) => e.stopPropagation()}>
-                      <button
-                        className="text-xs font-semibold text-emerald-700 hover:underline"
-                        onClick={() => setExpandedSessionId(session.id)}
-                      >
-                        Attendance →
-                      </button>
+                    <td className="px-4 py-2 text-right whitespace-nowrap" onClick={(e) => e.stopPropagation()}>
+                      <div className="inline-flex items-center gap-2">
+                        {!isCancelled && (
+                          <button
+                            type="button"
+                            className="text-xs font-semibold text-emerald-700 hover:underline"
+                            onClick={() => setExpandedSessionId(session.id)}
+                          >
+                            Attendance →
+                          </button>
+                        )}
+                        {!isCompleted && !isCancelled && (
+                          <button
+                            type="button"
+                            disabled={cancelSessionMutation.isPending || deleteSessionMutation.isPending}
+                            onClick={() => {
+                              setCancelNotifyOutlook(false);
+                              setSessionToCancel(session);
+                            }}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2.5 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-100 disabled:opacity-50"
+                          >
+                            <Ban className="h-3.5 w-3.5" /> Cancel
+                          </button>
+                        )}
+                        {!isCompleted && (
+                          <button
+                            type="button"
+                            disabled={cancelSessionMutation.isPending || deleteSessionMutation.isPending}
+                            onClick={() => setSessionToDelete(session)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" /> Delete
+                          </button>
+                        )}
+                      </div>
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -289,6 +378,15 @@ export default function SessionHistory() {
       >
         {detailsLoading ? (
           <p className="text-sm text-slate-500">Loading the session roster…</p>
+        ) : sessionDetails?.status === 'cancelled' ? (
+          <div className="space-y-4">
+            <p className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">
+              This session is cancelled. Attendance cannot be marked for a cancelled session.
+            </p>
+            <div className="flex justify-end">
+              <button type="button" onClick={() => setExpandedSessionId(null)} className="rounded-lg bg-slate-100 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-200">Close</button>
+            </div>
+          </div>
         ) : sessionDetails?.roster?.length ? (
           <div className="space-y-3">
             <div className="rounded-xl bg-slate-50 p-3 text-sm text-slate-600">
@@ -338,6 +436,100 @@ export default function SessionHistory() {
           </div>
         ) : (
           <p className="text-sm text-slate-500">Could not load this session's trainee list.</p>
+        )}
+      </Modal>
+
+      <Modal
+        isOpen={!!sessionToCancel}
+        onClose={() => {
+          if (!cancelSessionMutation.isPending) {
+            setSessionToCancel(null);
+            setCancelNotifyOutlook(false);
+          }
+        }}
+        title="Cancel Session"
+      >
+        {sessionToCancel && (
+          <div className="space-y-4">
+            <p className="text-sm text-slate-600">
+              Cancel <strong className="text-slate-900">{sessionToCancel.title}</strong> ({formatDateShort(sessionToCancel.sessionDate)} · {sessionToCancel.startTime}–{sessionToCancel.endTime})? It will remain in session history as Cancelled, and attendance cannot be marked for it.
+            </p>
+            <label className="flex items-center gap-2 text-sm text-slate-700">
+              <input
+                type="checkbox"
+                checked={cancelNotifyOutlook}
+                onChange={(event) => setCancelNotifyOutlook(event.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 text-emerald-700 focus:ring-emerald-500"
+              />
+              Send cancellation email to trainees via Outlook (manual send)
+            </label>
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                disabled={cancelSessionMutation.isPending}
+                onClick={() => {
+                  setSessionToCancel(null);
+                  setCancelNotifyOutlook(false);
+                }}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Keep Session
+              </button>
+              <button
+                type="button"
+                disabled={cancelSessionMutation.isPending}
+                onClick={() => {
+                  const popup = cancelNotifyOutlook ? window.open('about:blank', '_blank') : null;
+                  if (popup) {
+                    popup.document.title = 'Preparing Outlook cancellation email…';
+                    popup.document.body.innerHTML = '<p style="font-family:Arial;padding:24px">Preparing your Outlook cancellation email…</p>';
+                  }
+                  cancelSessionMutation.mutate({
+                    session: sessionToCancel,
+                    notify: cancelNotifyOutlook,
+                    popup,
+                  });
+                }}
+                className="rounded-xl bg-rose-600 px-4 py-2 text-sm font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {cancelSessionMutation.isPending ? 'Cancelling…' : 'Confirm Cancel'}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        isOpen={!!sessionToDelete}
+        onClose={() => {
+          if (!deleteSessionMutation.isPending) setSessionToDelete(null);
+        }}
+        title="Delete Session"
+      >
+        {sessionToDelete && (
+          <div className="space-y-4">
+            <p className="text-sm text-slate-600">
+              Permanently delete <strong className="text-slate-900">{sessionToDelete.title}</strong> ({formatDateShort(sessionToDelete.sessionDate)} · {sessionToDelete.startTime}–{sessionToDelete.endTime})? This cannot be undone.
+            </p>
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                disabled={deleteSessionMutation.isPending}
+                onClick={() => setSessionToDelete(null)}
+                className="rounded-xl border border-slate-200 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                Keep Session
+              </button>
+              <button
+                type="button"
+                disabled={deleteSessionMutation.isPending}
+                onClick={() => deleteSessionMutation.mutate(sessionToDelete)}
+                className="rounded-xl bg-rose-600 px-4 py-2 text-sm font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {deleteSessionMutation.isPending ? 'Deleting…' : 'Delete Session'}
+              </button>
+            </div>
+          </div>
         )}
       </Modal>
     </main>

@@ -24,43 +24,11 @@ require_authenticated = require_roles(["admin", "mentor", "trainee"])
 require_admin = require_roles(["admin"])
 
 
-def _session_is_currently_in_progress(session: dict, now: datetime | None = None) -> bool:
-    """Protect a session whose scheduled time window is currently active."""
-    if session.get("status") == SessionStatus.IN_PROGRESS:
-        return True
-    session_date = session.get("sessionDate")
-    if not isinstance(session_date, datetime):
-        return False
-    now = now or datetime.utcnow()
-    if session_date.tzinfo is not None:
-        now = now.replace(tzinfo=session_date.tzinfo)
-    try:
-        start_hour, start_minute = map(int, str(session.get("startTime", "00:00")).split(":")[:2])
-        end_hour, end_minute = map(int, str(session.get("endTime", "23:59")).split(":")[:2])
-        start_at = session_date.replace(hour=start_hour, minute=start_minute, second=0, microsecond=0)
-        end_at = session_date.replace(hour=end_hour, minute=end_minute, second=0, microsecond=0)
-        return start_at <= now <= end_at
-    except (TypeError, ValueError):
-        return False
-
-
-def _session_is_upcoming(session: dict, now: datetime | None = None) -> bool:
-    if session.get("status") not in (SessionStatus.SCHEDULED.value, "upcoming"):
-        return False
-    if _session_is_currently_in_progress(session, now):
-        return False
-    session_date = session.get("sessionDate")
-    if not isinstance(session_date, datetime):
-        return False
-    now = now or datetime.utcnow()
-    if session_date.tzinfo is not None:
-        now = now.replace(tzinfo=session_date.tzinfo)
-    try:
-        start_hour, start_minute = map(int, str(session.get("startTime", "00:00")).split(":")[:2])
-        starts_at = session_date.replace(hour=start_hour, minute=start_minute, second=0, microsecond=0)
-        return starts_at > now
-    except (TypeError, ValueError):
-        return session_date > now
+def _normalize_session_status(raw_status: Optional[str]) -> str:
+    """Map legacy session statuses onto the supported SessionStatus values."""
+    if raw_status in (SessionStatus.COMPLETED.value, SessionStatus.CANCELLED.value):
+        return raw_status
+    return SessionStatus.SCHEDULED.value
 
 
 async def get_batch_roster(db: AsyncIOMotorDatabase, trainee_ids: list, include_dropped_out: bool = True) -> list:
@@ -303,7 +271,7 @@ async def list_sessions(
                 format=session.get("format"),
                 location=session.get("location"),
                 meetingLink=session.get("meetingLink"),
-                status=session.get("status"),
+                status=_normalize_session_status(session.get("status")),
                 attendanceCount=len(attendance),
                 presentCount=present_count,
                 totalTrainees=(
@@ -382,7 +350,7 @@ async def get_admin_cohort_session_overview(
                     "format": session.get("format"),
                     "location": session.get("location"),
                     "meetingLink": session.get("meetingLink"),
-                    "status": session.get("status", SessionStatus.SCHEDULED),
+                    "status": _normalize_session_status(session.get("status", SessionStatus.SCHEDULED.value)),
                     "attendance": attendance,
                     "attendanceCount": len(session.get("attendance", [])),
                     "presentCount": sum(1 for item in attendance if item["status"] == AttendanceStatus.PRESENT.value),
@@ -482,7 +450,7 @@ async def get_session(
             location=session.get("location"),
             meetingLink=session.get("meetingLink"),
             maxAttendees=session.get("maxAttendees"),
-            status=session.get("status"),
+            status=_normalize_session_status(session.get("status")),
             roster=[SessionRosterTrainee(**trainee) for trainee in roster],
             attendance=attendance,
             attendanceCount=len(attendance),
@@ -602,6 +570,11 @@ async def mark_attendance(
         batch = await db.batches.find_one({"_id": session["batchId"]})
         if batch:
             await ensure_mentor_cohort_access(db, current_user, str(batch.get("cohortId")))
+        if session.get("status") == SessionStatus.CANCELLED.value:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Cannot mark attendance for a cancelled session"
+            )
         roster = session.get("roster")
         if roster is None:
             roster = await get_batch_roster(db, batch.get("traineeIds", []) if batch else [])
@@ -740,7 +713,7 @@ async def cancel_session(
     db: AsyncIOMotorDatabase = Depends(get_database)
 ):
     await require_resource_open(db, "sessions", session_id)
-    """Cancel a future scheduled session while retaining its history."""
+    """Cancel a scheduled session while retaining its history."""
     try:
         try:
             session_oid = ObjectId(session_id)
@@ -754,10 +727,13 @@ async def cancel_session(
         batch = await db.batches.find_one({"_id": session.get("batchId")})
         if batch:
             await ensure_mentor_cohort_access(db, current_user, str(batch.get("cohortId")))
-        if not _session_is_upcoming(session):
-            raise HTTPException(status_code=400, detail="Only future scheduled sessions can be cancelled")
+        current_status = session.get("status")
+        if current_status == SessionStatus.COMPLETED.value:
+            raise HTTPException(status_code=400, detail="Completed sessions cannot be cancelled")
+        if current_status == SessionStatus.CANCELLED.value:
+            raise HTTPException(status_code=400, detail="Session is already cancelled")
         await db.sessions.update_one(
-            {"_id": session_oid, "status": {"$in": [SessionStatus.SCHEDULED.value, "upcoming"]}},
+            {"_id": session_oid},
             {"$set": {"status": SessionStatus.CANCELLED.value, "updatedAt": datetime.utcnow(),
                       "cancelledAt": datetime.utcnow(), "cancelledBy": current_user["id"]}}
         )
@@ -775,7 +751,7 @@ async def delete_session(
     db: AsyncIOMotorDatabase = Depends(get_database)
 ):
     await require_resource_open(db, "sessions", session_id)
-    """Delete only a future scheduled session and its attendance records."""
+    """Delete a non-completed session and its attendance records."""
     try:
         try:
             session_oid = ObjectId(session_id)
@@ -789,10 +765,11 @@ async def delete_session(
         batch = await db.batches.find_one({"_id": session.get("batchId")})
         if batch:
             await ensure_mentor_cohort_access(db, current_user, str(batch.get("cohortId")))
-        if not _session_is_upcoming(session):
-            raise HTTPException(status_code=400, detail="Only future scheduled sessions can be deleted. Past, in-progress, completed, or cancelled sessions cannot be deleted.")
+        if session.get("status") == SessionStatus.COMPLETED.value:
+            raise HTTPException(status_code=400, detail="Completed sessions cannot be deleted.")
 
         await db.attendance.delete_many({"sessionId": {"$in": [session_oid, session_id]}})
+        await db.microsoftNotifications.delete_many({"resourceId": session_id})
         await db.sessions.delete_one({"_id": session_oid})
         return {"success": True, "message": "Session deleted successfully"}
     except HTTPException:

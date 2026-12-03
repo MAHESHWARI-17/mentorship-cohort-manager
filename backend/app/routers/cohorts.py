@@ -1,3 +1,4 @@
+from app.schemas.templates import normalize_feedback_fields
 from app.core.readonly import require_open, require_resource_open
 from fastapi import APIRouter, Depends, Query, HTTPException, status
 from bson import ObjectId
@@ -155,6 +156,7 @@ async def get_cohort_feedback_form(
             headers={"code": "NOT_FOUND"}
         )
     form["id"] = str(form["_id"])
+    form["fields"] = normalize_feedback_fields(form.get("fields", []))
     form.pop("_id", None)
     return form
 

@@ -49,6 +49,7 @@ async def prepare(db,user,kind,key,graph=None,domain='mphasis.com'):
     row=await get(db,'batchAssignments' if assignment else 'sessions',key)
     batch=await owned_batch(db,user,row['batchId'])
     if str(row['mentorId'])!=user['id']: raise HTTPException(403,'Access denied')
+    if not assignment and row.get('status')=='completed': raise HTTPException(409,'Session is completed; session emails cannot be sent')
     if kind=='cancel' and row.get('status')!='cancelled': raise HTTPException(409,'Cancel session first')
     if kind=='calendar' and row.get('status')=='cancelled': raise HTTPException(409,'Session cancelled')
     # Use the roster snapshot saved when the session was created. This keeps
@@ -92,8 +93,7 @@ async def prepare(db,user,kind,key,graph=None,domain='mphasis.com'):
             f"Batch: {batch_name}\n"
             f"Assignment: {row.get('title', '')}\n"
             f"Instructions / Description:\n{row.get('instructions', '')}\n\n"
-            f"Due date: {due_text}\n"
-            f"Maximum score: {row.get('maxScore', 10)}\n\n"
+            f"Due date: {due_text}\n\n"
             f"Please complete the assignment and submit it before the deadline.\n\n"
             f"Regards,\n{user.get('name', 'Mentor')}"
         )

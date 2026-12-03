@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from bson import ObjectId
 from fastapi import HTTPException, status
 from motor.motor_asyncio import AsyncIOMotorDatabase
+from app.schemas.templates import normalize_feedback_fields
 from app.schemas.progress import ProgressUpdateRequest
 from app.core.deps import ensure_mentor_cohort_access
 from app.services.evaluation_service import EvaluationService
@@ -180,6 +181,7 @@ class ProgressService:
             feedback_form = await db.cohortFeedbackForms.find_one({"_id": ObjectId(cohort["feedbackFormId"])})
             if feedback_form:
                 feedback_form["id"] = str(feedback_form["_id"])
+                feedback_form["fields"] = normalize_feedback_fields(feedback_form.get("fields", []))
                 feedback_form.pop("_id", None)
 
         # Fetch all feedback responses for this trainee

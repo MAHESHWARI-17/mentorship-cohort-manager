@@ -155,7 +155,7 @@ async def reset_temporary_password(
     # Update user password and clear temporary password
     hashed_password = get_password_hash(request.newPassword)
     result = await db.users.update_one(
-        {"_id": user["_id"]},
+        {"_id": user["_id"], "passwordHash": user["passwordHash"], "firstLoginPasswordReset": True},
         {
             "$set": {
                 "passwordHash": hashed_password,
@@ -169,7 +169,7 @@ async def reset_temporary_password(
 
     if result.modified_count == 0:
         raise HTTPException(
-            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            status_code=status.HTTP_409_CONFLICT,
             detail="Failed to reset password"
         )
 

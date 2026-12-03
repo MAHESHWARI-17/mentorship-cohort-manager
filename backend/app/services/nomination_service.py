@@ -1,9 +1,11 @@
+from pymongo.errors import DuplicateKeyError
 import re
 from datetime import datetime, timezone
 from typing import List, Optional
 from bson import ObjectId
 from fastapi import HTTPException, status
 from motor.motor_asyncio import AsyncIOMotorDatabase
+from app.core.readonly import require_open
 from app.core.security import get_password_hash, generate_temporary_password
 from app.schemas.nominees import MentorNomineeCreate, TraineeNomineeCreate
 from app.services.identity_service import (
@@ -263,6 +265,110 @@ class NominationService:
         return NominationService._my_view(updated, kind)
 
     @staticmethod
+    async def delete_nominee(
+        db: AsyncIOMotorDatabase,
+        kind: str,
+        nominee_id: str,
+        *,
+        nominator_id: Optional[str] = None,
+    ) -> dict:
+        """Delete a nominated trainee or mentor and release their identity claims.
+
+        When `nominator_id` is provided, deletion is restricted to unallocated
+        nominations submitted by that nominator (other nominators' records return 404).
+        Admins (`nominator_id=None`) may also remove nominees from open cohorts
+        provided a mentor has no batches, sessions, or evaluations.
+        """
+        collection = db[KIND_COLLECTION[kind]]
+        try:
+            oid = ObjectId(nominee_id)
+        except Exception:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Nomination not found",
+                headers={"code": "NOT_FOUND"},
+            )
+
+        query: dict = {"_id": oid}
+        if nominator_id is not None:
+            query["nominatedBy"] = nominator_id
+        doc = await collection.find_one(query)
+        if not doc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Nomination not found",
+                headers={"code": "NOT_FOUND"},
+            )
+
+        nominee_id_str = str(oid)
+        if kind == "trainee":
+            cohort_id = str(doc["cohortId"]) if doc.get("cohortId") else None
+            if nominator_id is not None and cohort_id:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Cannot delete a trainee who has already been assigned to a cohort",
+                    headers={"code": "NOMINEE_ALLOCATED"},
+                )
+            if cohort_id:
+                await require_open(db, cohort_id)
+                trainee_refs = [oid, nominee_id_str]
+                await db.batches.update_many(
+                    {"traineeIds": {"$in": trainee_refs}},
+                    {"$pull": {"traineeIds": {"$in": trainee_refs}}},
+                )
+                await db.progress.delete_many({"traineeId": {"$in": trainee_refs}})
+                await db.feedbackResponses.delete_many({"traineeId": {"$in": trainee_refs}})
+                await db.talentnextProgress.delete_many({"traineeId": {"$in": trainee_refs}})
+                await db.mentorEvaluations.delete_many({"traineeId": {"$in": trainee_refs}})
+        else:
+            cohort_ids = [
+                str(cid)
+                for cid in (doc.get("cohortIds") or ([doc.get("cohortId")] if doc.get("cohortId") else []))
+                if cid
+            ]
+            linked_user_id = str(doc["userId"]) if doc.get("userId") else None
+            if nominator_id is not None and (cohort_ids or linked_user_id):
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Cannot delete a mentor who has already been assigned to a cohort",
+                    headers={"code": "NOMINEE_ALLOCATED"},
+                )
+            for cid in cohort_ids:
+                await require_open(db, cid)
+
+            mentor_refs: list = [oid, nominee_id_str]
+            if linked_user_id:
+                mentor_refs.append(linked_user_id)
+                if ObjectId.is_valid(linked_user_id):
+                    mentor_refs.append(ObjectId(linked_user_id))
+
+            has_batches = await db.batches.find_one({"mentorId": {"$in": mentor_refs}}, {"_id": 1})
+            has_sessions = await db.sessions.find_one({"mentorId": {"$in": mentor_refs}}, {"_id": 1})
+            has_evaluations = await db.mentorEvaluations.find_one(
+                {"$or": [{"mentorId": {"$in": mentor_refs}}, {"mentorUserId": {"$in": mentor_refs}}]},
+                {"_id": 1},
+            )
+            if has_batches or has_sessions or has_evaluations:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Cannot delete a mentor with existing batches, sessions, or evaluations. Deactivate their account instead.",
+                    headers={"code": "MENTOR_HAS_ACTIVITY"},
+                )
+
+            await db.trainees.update_many(
+                {"mentorId": {"$in": [oid, nominee_id_str]}},
+                {"$set": {"mentorId": None}},
+            )
+            if linked_user_id:
+                if ObjectId.is_valid(linked_user_id):
+                    await db.users.delete_one({"_id": ObjectId(linked_user_id), "role": "mentor"})
+                await release_person_identity(db, linked_user_id)
+
+        await collection.delete_one({"_id": oid})
+        await release_person_identity(db, nominee_id_str)
+        return {"success": True, "id": nominee_id_str, "type": kind}
+
+    @staticmethod
     async def list_my_nominees(
         db: AsyncIOMotorDatabase,
         kind: str,
@@ -475,28 +581,88 @@ class NominationService:
 
         collection = db[KIND_COLLECTION[kind]]
         if kind == "mentor":
-            allocated, skipped = 0, []
-            for raw_id in ids:
+            # Use same audit trail pattern as trainees for consistency
+            unique_ids = list(dict.fromkeys(str(raw_id) for raw_id in ids))
+            batch_oid = ObjectId()
+            batch_id = str(batch_oid)
+            now = datetime.now(timezone.utc)
+            cohort_name = cohort.get("name", "")
+            
+            assigned, skipped, failed = [], [], []
+            for raw_id in unique_ids:
+                doc = None
                 try:
-                    object_id = ObjectId(str(raw_id))
-                except Exception:
-                    skipped.append({"id": str(raw_id), "reason": "Invalid ID"})
-                    continue
-                doc = await collection.find_one({"_id": object_id})
-                if not doc:
-                    skipped.append({"id": str(raw_id), "reason": "Not found"})
-                else:
+                    try:
+                        object_id = ObjectId(raw_id)
+                    except Exception:
+                        failed.append({"id": raw_id, "code": "INVALID_ID", "reason": "Invalid ID"})
+                        continue
+                    
+                    doc = await collection.find_one({"_id": object_id})
+                    if not doc:
+                        failed.append({"id": raw_id, "code": "NOT_FOUND", "reason": "Not found"})
+                        continue
+                    
                     existing_cohorts = [str(c) for c in (doc.get("cohortIds") or ([doc.get("cohortId")] if doc.get("cohortId") else []))]
                     if cohort_id in existing_cohorts:
-                        skipped.append({"id": str(raw_id), "name": doc.get("name"), "reason": "Already assigned to this cohort"})
-                    else:
-                        new_cohorts = list(dict.fromkeys(existing_cohorts + [cohort_id]))
-                        await collection.update_one(
-                            {"_id": object_id},
-                            {"$set": {"cohortIds": new_cohorts, "cohortId": doc.get("cohortId") or cohort_id}, "$push": {"cohortAssignmentHistory": {"action": "assigned", "cohortId": cohort_id, "at": datetime.now(timezone.utc)}}}
-                        )
-                        allocated += 1
-            return {"allocated": allocated, "skipped": skipped, "cohortId": cohort_id}
+                        skipped.append({"id": raw_id, "name": doc.get("name"), "employeeId": doc.get("employeeId", ""), "code": "ALREADY_IN_COHORT", "reason": "Already assigned to this cohort"})
+                        continue
+                    
+                    new_cohorts = list(dict.fromkeys(existing_cohorts + [cohort_id]))
+                    history_entry = {
+                        "action": "assigned",
+                        "cohortId": cohort_id,
+                        "at": now,
+                        "assignedBy": actor["id"] if actor else None,
+                        "bulkAssignmentId": batch_id,
+                    }
+                    await collection.update_one(
+                        {"_id": object_id},
+                        {"$set": {"cohortIds": new_cohorts, "cohortId": doc.get("cohortId") or cohort_id}, "$push": {"cohortAssignmentHistory": history_entry}}
+                    )
+                    assigned.append({
+                        "id": raw_id,
+                        "name": doc.get("name"),
+                        "employeeId": doc.get("employeeId", ""),
+                    })
+                except Exception as exc:
+                    failed.append({
+                        "id": raw_id,
+                        "name": doc.get("name") if doc else None,
+                        "code": "UPDATE_FAILED",
+                        "reason": str(exc) or "Update failed",
+                    })
+            
+            summary = {
+                "requested": len(unique_ids),
+                "assigned": len(assigned),
+                "skipped": len(skipped),
+                "failed": len(failed),
+            }
+            await db.cohortBulkAssignments.insert_one({
+                "_id": batch_oid,
+                "cohortId": cohort_id,
+                "cohortName": cohort_name,
+                "performedBy": actor["id"] if actor else None,
+                "performedByName": actor.get("name") if actor else None,
+                "requestedIds": unique_ids,
+                "assigned": assigned,
+                "skipped": skipped,
+                "failed": failed,
+                "summary": summary,
+                "createdAt": now,
+            })
+            
+            return {
+                "allocated": len(assigned),
+                "skipped": skipped,
+                "failed": failed,
+                "cohortId": cohort_id,
+                "cohortName": cohort_name,
+                "batchId": batch_id,
+                "assigned": assigned,
+                "summary": summary,
+            }
 
         # Trainee bulk allocation: deduplicate, cap at 200, process independently with audit
         unique_ids = list(dict.fromkeys(str(raw_id) for raw_id in ids))
@@ -704,26 +870,23 @@ class NominationService:
         async for doc in cursor:
             mentor_id = str(doc["_id"])
             doc["id"] = mentor_id
-            doc["isLoginActive"] = bool(doc.get("userId"))
-            if doc.get("userId"):
-                try:
-                    mentor_user = await db.users.find_one(
-                        {"_id": ObjectId(doc["userId"])},
-                        {"firstLoginPasswordReset": 1, "isActive": 1},
-                    )
-                    doc["firstLoginPasswordReset"] = bool(mentor_user and mentor_user.get("firstLoginPasswordReset", False))
-                    doc["isAccountActive"] = bool(
-                        doc.get("isActive", True)
-                        and mentor_user
-                        and mentor_user.get("isActive", True)
-                    )
-                except Exception:
-                    doc["firstLoginPasswordReset"] = False
-                    doc["isAccountActive"] = False
-            else:
-                doc["firstLoginPasswordReset"] = False
-                doc["isAccountActive"] = bool(doc.get("isActive", True))
-            
+            user_id = doc.get("userId")
+            mentor_user = None
+            if ObjectId.is_valid(user_id):
+                mentor_user = await db.users.find_one(
+                    {"_id": ObjectId(user_id), "role": "mentor"},
+                    {"firstLoginPasswordReset": 1, "isActive": 1},
+                )
+
+            doc["isLoginActive"] = mentor_user is not None
+            doc.setdefault("firstLoginPasswordReset", False)
+            doc["firstLoginPasswordResetUser"] = bool(
+                mentor_user and mentor_user.get("firstLoginPasswordReset") is True
+            )
+            doc["isAccountActive"] = bool(
+                doc.get("isActive", True) and (mentor_user or {}).get("isActive", True)
+            )
+
             # Fetch assigned trainees for this mentor
             trainees_cursor = db.trainees.find({"mentorId": mentor_id, "cohortId": cohort_id}).sort("name", 1)
             assigned_trainees = []
@@ -1031,58 +1194,72 @@ class NominationService:
     @staticmethod
     async def activate_mentor_login(
         db: AsyncIOMotorDatabase,
-        mentor_id: str
+        mentor_id: str,
+        *,
+        cohort_id: str | None = None,
+        pending_only: bool = False,
     ) -> dict:
-        try:
-            mentor = await db.mentors.find_one({"_id": ObjectId(mentor_id)})
-        except Exception:
-            mentor = None
+        if not ObjectId.is_valid(mentor_id):
+            raise HTTPException(status_code=404, detail="Mentor nominee not found")
+
+        mentor_query = {"_id": ObjectId(mentor_id)}
+        if cohort_id is not None:
+            mentor_query["$or"] = [{"cohortIds": cohort_id}, {"cohortId": cohort_id}]
+        mentor = await db.mentors.find_one(mentor_query)
         if not mentor:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="Mentor nominee not found",
-                headers={"code": "NOT_FOUND"}
-            )
+            raise HTTPException(status_code=404, detail="Mentor nominee not found")
+
+        email = (mentor.get("email") or "").strip().lower()
+        if not email:
+            raise HTTPException(status_code=409, detail="Mentor has no email")
+        linked_id = mentor.get("userId")
+        existing_user = None
+        if ObjectId.is_valid(linked_id):
+            existing_user = await db.users.find_one({"_id": ObjectId(linked_id)})
+        if existing_user is None:
+            existing_user = await db.users.find_one({"email": email})
+        if existing_user and existing_user.get("role") != "mentor":
+            raise HTTPException(status_code=409, detail="Email belongs to a different account role")
+        if pending_only and existing_user and existing_user.get("firstLoginPasswordReset") is not True:
+            raise HTTPException(status_code=409, detail="Mentor has already completed login setup")
 
         temporary_password = generate_temporary_password()
-
-        # Check if a user with this email already exists
-        existing_user = await db.users.find_one({"email": mentor["email"]})
+        password_fields = {
+            "passwordHash": get_password_hash(temporary_password),
+            "firstLoginPasswordReset": True,
+            "temporaryPassword": None,
+        }
         if existing_user:
             user_id = str(existing_user["_id"])
-            # Update password and ensure role is mentor
-            await db.users.update_one(
-                {"_id": existing_user["_id"]},
-                {"$set": {
-                    "passwordHash": get_password_hash(temporary_password),
-                    "role": "mentor",
-                    "firstLoginPasswordReset": True,
-                    "temporaryPassword": None,
-                }}
-            )
+            user_query = {"_id": existing_user["_id"], "role": "mentor"}
+            if pending_only:
+                user_query["firstLoginPasswordReset"] = True
+                user_query["passwordHash"] = existing_user.get("passwordHash")
+            updated = await db.users.update_one(user_query, {"$set": password_fields})
+            if not updated.matched_count:
+                raise HTTPException(status_code=409, detail="Mentor login changed during export")
+            email = existing_user["email"]
         else:
-            # Create new user
-            user_doc = {
-                "name": mentor["name"],
-                "email": mentor["email"],
-                "passwordHash": get_password_hash(temporary_password),
-                "role": "mentor",
-                "isActive": bool(mentor.get("isActive", True)),
-                "firstLoginPasswordReset": True,
-                "createdAt": datetime.now(timezone.utc)
-            }
-            res = await db.users.insert_one(user_doc)
-            user_id = str(res.inserted_id)
+            try:
+                result = await db.users.insert_one({
+                    "name": mentor.get("name", ""),
+                    "email": email,
+                    "role": "mentor",
+                    "isActive": bool(mentor.get("isActive", True)),
+                    "createdAt": datetime.now(timezone.utc),
+                    **password_fields,
+                })
+            except DuplicateKeyError:
+                raise HTTPException(status_code=409, detail="Mentor login changed during activation")
+            user_id = str(result.inserted_id)
 
-        # Update mentor nominee record with userId
-        await db.mentors.update_one(
-            {"_id": ObjectId(mentor_id)},
-            {"$set": {"userId": user_id}}
-        )
-
+        await db.mentors.update_one({"_id": mentor["_id"]}, {"$set": {"userId": user_id}})
         return {
             "mentorId": mentor_id,
             "userId": user_id,
+            "name": mentor.get("name", ""),
+            "email": email,
+            "employeeId": mentor.get("employeeId", ""),
             "temporaryPassword": temporary_password,
             "firstLoginPasswordReset": True,
         }

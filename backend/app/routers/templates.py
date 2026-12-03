@@ -87,6 +87,15 @@ async def get_feedback_template(
 ):
     return await TemplateService.get_feedback_template_by_id(db, template_id)
 
+@router.put("/feedback-templates/{template_id}", response_model=FeedbackTemplateResponse)
+async def update_feedback_template(
+    template_id: str,
+    data: FeedbackTemplateCreate,
+    db: AsyncIOMotorDatabase = Depends(get_database),
+    current_user: dict = Depends(require_admin)
+):
+    return await TemplateService.update_feedback_template(db, template_id, data)
+
 @router.delete("/feedback-templates/{template_id}")
 async def delete_feedback_template(
     template_id: str,

@@ -10,7 +10,6 @@ from enum import Enum
 class SessionStatus(str, Enum):
     """Session status enumeration"""
     SCHEDULED = "scheduled"
-    IN_PROGRESS = "in_progress"
     COMPLETED = "completed"
     CANCELLED = "cancelled"
 

@@ -1,6 +1,7 @@
+import logging
 from app.core.readonly import require_open, require_resource_open
 from typing import Optional
-from fastapi import APIRouter, Depends, Query, HTTPException
+from fastapi import APIRouter, Depends, Query, HTTPException, Response, status
 from bson import ObjectId
 from motor.motor_asyncio import AsyncIOMotorDatabase
 from app.core.db import get_database
@@ -15,6 +16,7 @@ from app.schemas.nominees import (
 from app.schemas.common import PaginatedResponse
 
 router = APIRouter(tags=["Nominations"])
+logger = logging.getLogger(__name__)
 
 ALLOCATION_PATTERN = "^(all|unallocated|allocated)$"
 
@@ -89,6 +91,30 @@ async def update_my_trainee(
         db, "trainee", trainee_id, data, nominator_id=current_user["id"], actor=current_user
     )
 
+
+@router.delete("/nominations/mine/mentors/{mentor_id}")
+async def delete_my_mentor(
+    mentor_id: str,
+    db: AsyncIOMotorDatabase = Depends(get_database),
+    current_user: dict = Depends(require_nominator)
+):
+    """A nominator deletes an unallocated mentor they nominated. Other nominators' records are 404."""
+    return await NominationService.delete_nominee(
+        db, "mentor", mentor_id, nominator_id=current_user["id"]
+    )
+
+
+@router.delete("/nominations/mine/trainees/{trainee_id}")
+async def delete_my_trainee(
+    trainee_id: str,
+    db: AsyncIOMotorDatabase = Depends(get_database),
+    current_user: dict = Depends(require_nominator)
+):
+    """A nominator deletes an unallocated trainee they nominated. Other nominators' records are 404."""
+    return await NominationService.delete_nominee(
+        db, "trainee", trainee_id, nominator_id=current_user["id"]
+    )
+
 # ---------------------------------------------------------------------------
 # Admin endpoints - full nominee list
 # ---------------------------------------------------------------------------
@@ -158,6 +184,26 @@ async def admin_update_trainee_details(
     await require_resource_open(db, "trainees", trainee_id)
     """Admin corrects any trainee nominee's details. Cohort and mentor assignment are untouched."""
     return await NominationService.update_nominee(db, "trainee", trainee_id, data, actor=current_user)
+
+
+@router.delete("/nominations/mentors/{mentor_id}")
+async def admin_delete_mentor(
+    mentor_id: str,
+    db: AsyncIOMotorDatabase = Depends(get_database),
+    current_user: dict = Depends(require_admin)
+):
+    """Admin deletes a nominated mentor."""
+    return await NominationService.delete_nominee(db, "mentor", mentor_id)
+
+
+@router.delete("/nominations/trainees/{trainee_id}")
+async def admin_delete_trainee(
+    trainee_id: str,
+    db: AsyncIOMotorDatabase = Depends(get_database),
+    current_user: dict = Depends(require_admin)
+):
+    """Admin deletes a nominated trainee."""
+    return await NominationService.delete_nominee(db, "trainee", trainee_id)
 
 
 @router.post("/cohorts/{cohort_id}/mentors/allocate")
@@ -328,3 +374,45 @@ async def get_nominator_nominations(
 ):
     """Admin views all mentors and trainees nominated by a specific nominator."""
     return await NominationService.get_nominator_nominees_details(db, nominator_id)
+
+@router.post("/cohorts/{cohort_id}/mentors/export-credentials")
+async def export_mentor_credentials(
+    cohort_id: str,
+    data: AllocateRequest,
+    response: Response,
+    db: AsyncIOMotorDatabase = Depends(get_database),
+    current_user: dict = Depends(require_admin),
+):
+    """Issue temporary passwords for selected mentors in this cohort."""
+    cohort = await db.cohorts.find_one({"_id": ObjectId(cohort_id)}) if ObjectId.is_valid(cohort_id) else None
+    if not cohort:
+        raise HTTPException(status_code=404, detail="Cohort not found")
+    if not data.ids:
+        raise HTTPException(status_code=400, detail="Select at least one mentor to export")
+
+    credentials = []
+    for mentor_id in dict.fromkeys(data.ids):
+        try:
+            result = await NominationService.activate_mentor_login(
+                db, mentor_id, cohort_id=cohort_id, pending_only=True
+            )
+        except HTTPException as exc:
+            if exc.status_code not in (404, 409):
+                raise
+            logger.info(
+                "Admin %s skipped mentor %s during credential export: %s",
+                current_user["id"], mentor_id if ObjectId.is_valid(mentor_id) else "(invalid ID)", exc.detail,
+            )
+            continue
+        credentials.append({
+            key: result[key] for key in ("name", "email", "employeeId", "temporaryPassword")
+        })
+        logger.info("Admin %s exported credentials for mentor %s", current_user["id"], mentor_id)
+
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "mentors": credentials,
+        "count": len(credentials),
+        "cohortId": cohort_id,
+        "cohortName": cohort.get("name", ""),
+    }

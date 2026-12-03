@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Award, Copy, Download, KeyRound, Search, Upload, UserCheck, UserPlus, Users, Pencil } from 'lucide-react';
+import { Award, Copy, Download, KeyRound, Search, Trash2, Upload, UserCheck, UserPlus, Users, Pencil } from 'lucide-react';
 import api from '../../api/client';
 import { useToast } from '../../context/ToastContext';
 import { Badge } from '../../components/Badge';
@@ -39,6 +39,7 @@ export function Nominations() {
   const [isExporting, setIsExporting] = useState(false);
   const [editingNominee, setEditingNominee] = useState(null);
   const [detailsNominee, setDetailsNominee] = useState(null);
+  const [deletingNominee, setDeletingNominee] = useState(null);
   const [selectedCohortIds, setSelectedCohortIds] = useState([]);
   const [selectedNominatorId, setSelectedNominatorId] = useState(null);
   const [detailsTab, setDetailsTab] = useState('mentors');
@@ -56,6 +57,7 @@ export function Nominations() {
     setPage(1);
     setEditingNominee(null);
     setDetailsNominee(null);
+    setDeletingNominee(null);
     setIsBulkUploadOpen(false);
     setIsBulkAssignOpen(false);
     setSelectedRowsMap({});
@@ -165,6 +167,35 @@ export function Nominations() {
     },
   });
 
+  const deleteNomineeMutation = useMutation({
+    mutationFn: async (nominee) => (await api.delete(`/nominations/${kind}s/${nominee.id}`)).data,
+    onSuccess: (_result, nominee) => {
+      setDeletingNominee(null);
+      setSelectedRowsMap((prev) => {
+        if (!prev[nominee.id]) return prev;
+        const next = { ...prev };
+        delete next[nominee.id];
+        return next;
+      });
+      if ((nominees?.items?.length || 0) <= 1 && page > 1) {
+        setPage((current) => Math.max(1, current - 1));
+      }
+      queryClient.invalidateQueries({ queryKey: ['adminNominees'] });
+      queryClient.invalidateQueries({ queryKey: ['nominatorSubmissions'] });
+      queryClient.invalidateQueries({ queryKey: ['nomineePool'] });
+      queryClient.invalidateQueries({ queryKey: ['nominationFilterOptions'] });
+      queryClient.invalidateQueries({ queryKey: ['cohorts'] });
+      queryClient.invalidateQueries({ queryKey: ['cohortMentors'] });
+      queryClient.invalidateQueries({ queryKey: ['cohortTrainees'] });
+      queryClient.invalidateQueries({ queryKey: ['adminNominators'] });
+      showToast(`${kind === 'trainee' ? 'Trainee' : 'Mentor'} deleted successfully`);
+    },
+    onError: (err) => {
+      const detail = err.response?.data?.detail;
+      showToast(typeof detail === 'string' ? detail : `Failed to delete ${kind}`, 'error');
+    },
+  });
+
   const openAssignmentEditor = (row) => {
     setEditingNominee(row);
     setSelectedCohortIds(kind === 'mentor' ? (row.cohortIds || []) : (row.cohortId ? [row.cohortId] : []));
@@ -195,7 +226,7 @@ export function Nominations() {
     },
     {
       key: 'actions', header: 'Manage', className: 'w-[12%]', headerClassName: 'w-[12%]',
-      render: (row) => <div className="flex flex-col items-start"><button type="button" onClick={() => setDetailsNominee(row)} aria-label={`Edit details of ${row.name}`} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50"><Pencil className="h-3.5 w-3.5" />Edit details</button><button type="button" onClick={() => openAssignmentEditor(row)} className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-bold text-indigo-700 hover:text-indigo-900"><Pencil className="h-3.5 w-3.5" />{row.cohortId ? 'Edit cohort' : 'Add to cohort'}</button></div>,
+      render: (row) => <div className="flex flex-col items-start gap-1"><button type="button" onClick={() => setDetailsNominee(row)} aria-label={`Edit details of ${row.name}`} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-bold text-emerald-700 hover:bg-emerald-50"><Pencil className="h-3.5 w-3.5" />Edit details</button><button type="button" onClick={() => openAssignmentEditor(row)} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50"><Pencil className="h-3.5 w-3.5" />{row.cohortId ? 'Edit cohort' : 'Add to cohort'}</button><button type="button" onClick={() => setDeletingNominee(row)} aria-label={`Delete ${row.name}`} className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-2.5 py-1.5 text-xs font-bold text-rose-700 hover:bg-rose-50"><Trash2 className="h-3.5 w-3.5" />Delete</button></div>,
     },
   ] : [
     { key: 'name', header: 'Trainee', render: (row) => <PersonCell primary={row.name} secondary={row.email} /> },
@@ -204,7 +235,7 @@ export function Nominations() {
     { key: 'nominatorName', header: 'Nominated by', render: (row) => <span>{row.nominatorName || 'Platform Administrator'}</span> },
     { key: 'createdAt', header: 'Nominated on', render: (row) => formatDate(row.createdAt) },
     { key: 'allocationStatus', header: 'Cohort', render: (row) => row.cohortId ? <div className="flex max-w-sm flex-wrap gap-1">{(row.cohortNames?.length ? row.cohortNames : [row.cohortName]).filter(Boolean).map((name) => <Badge key={name} variant="active">{name}</Badge>)}</div> : <Badge variant="draft">Not in a cohort</Badge> },
-    { key: 'actions', header: 'Actions', render: (row) => <div className="flex flex-col items-start gap-1.5"><button type="button" onClick={() => setDetailsNominee(row)} aria-label={`Edit details of ${row.name}`} className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-bold text-emerald-700 hover:text-emerald-900"><Pencil className="h-3.5 w-3.5" />Edit details</button><button type="button" onClick={() => openAssignmentEditor(row)} className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-bold text-indigo-700 hover:text-indigo-900"><Pencil className="h-3.5 w-3.5" />{row.cohortId ? 'Edit cohort' : 'Add to cohort'}</button></div> },
+    { key: 'actions', header: 'Actions', render: (row) => <div className="flex flex-col items-start gap-1.5"><button type="button" onClick={() => setDetailsNominee(row)} aria-label={`Edit details of ${row.name}`} className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-bold text-emerald-700 hover:text-emerald-900"><Pencil className="h-3.5 w-3.5" />Edit details</button><button type="button" onClick={() => openAssignmentEditor(row)} className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-bold text-indigo-700 hover:text-indigo-900"><Pencil className="h-3.5 w-3.5" />{row.cohortId ? 'Edit cohort' : 'Add to cohort'}</button><button type="button" onClick={() => setDeletingNominee(row)} aria-label={`Delete ${row.name}`} className="inline-flex items-center gap-1.5 whitespace-nowrap text-xs font-bold text-rose-700 hover:text-rose-900"><Trash2 className="h-3.5 w-3.5" />Delete</button></div> },
   ];
 
   // ---- nominator accounts ----
@@ -516,11 +547,11 @@ export function Nominations() {
             </button>
           </div>
 
-          {kind === 'trainee' && selectedIds.length > 0 && (
+          {selectedIds.length > 0 && (
             <div className="p-3.5 bg-slate-50/90 rounded-2xl border border-slate-200/90 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
               <div className="flex items-center gap-3">
                 <span className="text-xs font-bold text-slate-800">
-                  {selectedIds.length} trainee{selectedIds.length === 1 ? '' : 's'} selected
+                  {selectedIds.length} {kind}{selectedIds.length === 1 ? '' : 's'} selected
                 </span>
                 <button
                   type="button"
@@ -535,7 +566,7 @@ export function Nominations() {
                 onClick={() => setIsBulkAssignOpen(true)}
                 className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
               >
-                <Users className="w-4 h-4" /> Bulk Assign to Cohort
+                <Users className="w-4 h-4" /> Bulk Assign {kind === 'mentor' ? 'Mentors' : 'Trainees'} to Cohort
               </button>
             </div>
           )}
@@ -544,9 +575,26 @@ export function Nominations() {
             columns={nomineeColumns}
             rows={nominees?.items || []}
             loading={nomineesLoading}
-            selectable={kind === 'trainee'}
+            selectable={true}
             selectedIds={selectedIds}
-            onSelectionChange={handleTraineeSelectionChange}
+            onSelectionChange={kind === 'mentor' ? (nextIds) => {
+              const visibleMap = new Map((nominees?.items || []).map((item) => [item.id, item]));
+              const nextMap = {};
+              for (const id of nextIds) {
+                const existing = selectedRowsMap[id] || visibleMap.get(id);
+                if (existing) {
+                  nextMap[id] = {
+                    id: existing.id,
+                    name: existing.name,
+                    email: existing.email,
+                    employeeId: existing.employeeId,
+                    cohortIds: existing.cohortIds || [],
+                    cohortNames: existing.cohortNames || [],
+                  };
+                }
+              }
+              setSelectedRowsMap(nextMap);
+            } : handleTraineeSelectionChange}
             emptyMessage={
               debouncedSearch || nominatorFilter || locationFilter || cohortFilter || allocation !== 'all'
                 ? `No ${kind}s match these filters.`
@@ -732,6 +780,7 @@ export function Nominations() {
       />
 
       <BulkAssignCohortModal
+        kind={kind}
         isOpen={isBulkAssignOpen}
         onClose={() => setIsBulkAssignOpen(false)}
         selectedRows={selectedRows}
@@ -740,6 +789,44 @@ export function Nominations() {
           setSelectedRowsMap({});
         }}
       />
+
+      <Modal
+        isOpen={!!deletingNominee}
+        onClose={() => { if (!deleteNomineeMutation.isPending) setDeletingNominee(null); }}
+        title={`Delete ${personLabel}`}
+        maxWidth="max-w-md"
+      >
+        {deletingNominee && (
+          <div className="space-y-4">
+            <p className="text-sm text-slate-600">
+              Are you sure you want to permanently delete <strong className="text-slate-900">{deletingNominee.name}</strong> ({deletingNominee.email})?
+            </p>
+            {(deletingNominee.cohortId || (deletingNominee.cohortIds && deletingNominee.cohortIds.length > 0)) && (
+              <p className="rounded-xl bg-amber-50 p-3 text-xs text-amber-800">
+                This {kind} is currently assigned to a cohort. Deleting will remove this {kind} record from open cohort assignments.
+              </p>
+            )}
+            <div className="flex justify-end gap-2 border-t border-slate-100 pt-4">
+              <button
+                type="button"
+                disabled={deleteNomineeMutation.isPending}
+                onClick={() => setDeletingNominee(null)}
+                className="rounded-xl px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={deleteNomineeMutation.isPending}
+                onClick={() => deleteNomineeMutation.mutate(deletingNominee)}
+                className="rounded-xl bg-rose-600 px-5 py-2.5 text-xs font-bold text-white hover:bg-rose-700 disabled:opacity-50"
+              >
+                {deleteNomineeMutation.isPending ? 'Deleting…' : `Delete ${personLabel}`}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

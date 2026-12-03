@@ -59,6 +59,8 @@ class MentorNomineeResponse(BaseModel):
     skills: Optional[List[str]] = []
     userId: Optional[str] = None
     isLoginActive: bool = False
+    firstLoginPasswordReset: Optional[bool] = False
+    firstLoginPasswordResetUser: bool = False
     isAccountActive: bool = True
     isCohortAccessActive: bool = True
     isActive: bool = True
