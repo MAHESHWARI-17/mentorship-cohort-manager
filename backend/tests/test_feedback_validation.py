@@ -37,17 +37,22 @@ async def test_feedback_validation(client, admin_headers, mentor_headers, mentor
 
     m_res = await client.post(f"/api/cohorts/{cohort_id}/mentors", json={
         "name": "Mentor F",
-        "email": mentor_user["email"],
+        "email": "mentor.f@mphasis.com",
+        "employeeId": "1234567",
         "department": "QA"
     }, headers=admin_headers)
-    mentor_id = m_res.json()["id"]
+    assert m_res.status_code == 200, f"Failed to create mentor: {m_res.json()}"
+    mentor_data = m_res.json()
+    mentor_id = mentor_data.get("id") or str(mentor_data.get("_id"))
     await test_db.mentors.update_one({"_id": ObjectId(mentor_id)}, {"$set": {"userId": mentor_user["id"]}})
 
     t_res = await client.post(f"/api/cohorts/{cohort_id}/trainees", json={
         "name": "Trainee F",
-        "email": "trainee.f@example.com",
-        "employeeId": "EMP-F",
-        "department": "QA"
+        "email": "trainee.f@mphasis.com",
+        "employeeId": "7654321",
+        "department": "QA",
+        "location": "Bangalore",
+        "timezone": "IST"
     }, headers=admin_headers)
     trainee_id = t_res.json()["id"]
 

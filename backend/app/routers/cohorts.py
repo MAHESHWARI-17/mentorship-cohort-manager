@@ -155,6 +155,7 @@ async def get_cohort_feedback_form(
             headers={"code": "NOT_FOUND"}
         )
     form["id"] = str(form["_id"])
+    form["fields"] = normalize_feedback_fields(form.get("fields", []))
     form.pop("_id", None)
     return form
 

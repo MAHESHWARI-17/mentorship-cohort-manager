@@ -27,7 +27,6 @@ export default function SessionScheduling() {
     endTime: '10:00',
     format: 'online',
     location: '',
-    meetingLink: '',
   });
 
   // Fetch sessions
@@ -70,7 +69,6 @@ export default function SessionScheduling() {
         endTime: '10:00',
         format: 'online',
         location: '',
-        meetingLink: '',
       });
     },
     onError: (error) => {
@@ -91,8 +89,6 @@ export default function SessionScheduling() {
     switch (status) {
       case 'scheduled':
         return 'info';
-      case 'in_progress':
-        return 'warning';
       case 'completed':
         return 'success';
       case 'cancelled':
@@ -213,7 +209,7 @@ export default function SessionScheduling() {
                           setSelectedSession(session);
                           setShowMarkAttendanceModal(true);
                         }}
-                        disabled={session.status === 'completed'}
+                        disabled={session.status === 'completed' || session.status === 'cancelled'}
                       >
                         Mark Attendance
                       </button>
@@ -315,19 +311,6 @@ export default function SessionScheduling() {
                   value={formData.location}
                   onChange={(e) => setFormData({ ...formData, location: e.target.value })}
                   placeholder="Building, Room"
-                />
-              </div>
-            )}
-
-            {formData.format !== 'in-person' && (
-              <div className="form-group">
-                <label htmlFor="session-link">Meeting Link</label>
-                <input
-                  id="session-link"
-                  type="url"
-                  value={formData.meetingLink}
-                  onChange={(e) => setFormData({ ...formData, meetingLink: e.target.value })}
-                  placeholder="https://..."
                 />
               </div>
             )}

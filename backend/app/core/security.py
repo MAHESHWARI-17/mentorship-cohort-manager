@@ -18,8 +18,12 @@ def get_password_hash(password: str) -> str:
 def generate_temporary_password(length: int = 12) -> str:
     """Generate a random temporary password"""
     alphabet = string.ascii_letters + string.digits + string.punctuation
-    password = ''.join(secrets.choice(alphabet) for _ in range(length))
-    return password
+    if length < 1:
+        return ""
+    # A leading letter preserves the password verbatim in spreadsheet exports.
+    return secrets.choice(string.ascii_letters) + ''.join(
+        secrets.choice(alphabet) for _ in range(length - 1)
+    )
 
 def generate_nominator_temporary_password(name: str, employee_id: str) -> str:
     """Create a one-time password that is recognizable to the admin and tied to the user's details."""

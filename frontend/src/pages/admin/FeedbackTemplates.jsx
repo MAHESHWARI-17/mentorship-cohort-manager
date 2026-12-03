@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../api/client';
+import { parseSelectOptions } from '../../utils/feedbackOptions';
 import { useToast } from '../../context/ToastContext';
 import { Card, CardHeader, CardTitle, CardBody, CardFooter } from '../../components/Card';
 import { Badge } from '../../components/Badge';
@@ -146,22 +147,23 @@ export function FeedbackTemplates() {
     setFields(updated);
   };
 
-  const updateSelectOptions = (index, textVal) => {
-    const options = textVal.split(',').map((o) => o.trim()).filter(Boolean);
-    const updated = [...fields];
-    updated[index].options = options;
-    setFields(updated);
-  };
-
   const handleSubmit = (e) => {
     e.preventDefault();
     if (!name.trim()) {
       showToast('Template name is required', 'warning');
       return;
     }
+    const cleanedFields = fields.map(field => field.type === 'select'
+      ? { ...field, options: parseSelectOptions(field.options) }
+      : field
+    );
+    if (cleanedFields.some(field => field.type === 'select' && !field.options.length)) {
+      showToast('Enter at least one option for each dropdown', 'warning');
+      return;
+    }
     createMutation.mutate({
       name,
-      fields,
+      fields: cleanedFields,
     });
   };
 
@@ -378,8 +380,8 @@ export function FeedbackTemplates() {
                       </label>
                       <input
                         type="text"
-                        value={field.options?.join(', ')}
-                        onChange={(e) => updateSelectOptions(idx, e.target.value)}
+                        value={Array.isArray(field.options) ? field.options.join(', ') : field.options || ''}
+                        onChange={(e) => updateField(idx, 'options', e.target.value)}
                         placeholder="Exceeding Expectations, Meeting Expectations, Needs Improvement"
                         className="w-full px-2.5 py-1.5 text-xs rounded-lg border border-slate-200 bg-white"
                       />
@@ -440,8 +442,9 @@ export function FeedbackTemplates() {
                   />
                 )}
                 {f.type === 'select' && (
-                  <select disabled className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-white">
-                    {f.options?.map((opt, oIdx) => (
+                  <select defaultValue="" className="w-full px-3 py-2 text-xs rounded-lg border border-slate-200 bg-white">
+                    <option value="" disabled>Select an option</option>
+                    {parseSelectOptions(f.options).map((opt, oIdx) => (
                       <option key={oIdx}>{opt}</option>
                     ))}
                   </select>

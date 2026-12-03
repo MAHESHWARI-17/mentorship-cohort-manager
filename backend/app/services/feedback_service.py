@@ -2,6 +2,7 @@ from datetime import datetime, timezone
 from bson import ObjectId
 from fastapi import HTTPException, status
 from motor.motor_asyncio import AsyncIOMotorDatabase
+from app.schemas.templates import normalize_select_options
 from app.schemas.feedback import FeedbackSubmitRequest
 
 class FeedbackService:
@@ -91,7 +92,7 @@ class FeedbackService:
                             headers={"code": "VALIDATION_ERROR"}
                         )
                 elif f_type == "select":
-                    options = f.get("options", [])
+                    options = normalize_select_options(f.get("options"))
                     if str(val) not in options:
                         raise HTTPException(
                             status_code=status.HTTP_400_BAD_REQUEST,

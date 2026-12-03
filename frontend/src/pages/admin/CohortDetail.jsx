@@ -3,6 +3,7 @@ import React, { useState } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import api from '../../api/client';
+import { parseSelectOptions } from '../../utils/feedbackOptions';
 import { useToast } from '../../context/ToastContext';
 import { CardTitle } from '../../components/Card';
 import { Badge } from '../../components/Badge';
@@ -16,7 +17,7 @@ import {
   KeyRound, CheckCircle2, Lock, Sparkles, BookOpen, Check,
   ChevronDown, ChevronUp, Edit3, Clock, Plus, Trash2, AlertCircle,
   UserCheck, ShieldCheck, Search, Filter, X, Eye, MessageSquare,
-  ClipboardList, ChevronRight, Star, ExternalLink, Mail, Copy, GraduationCap, Upload
+  ClipboardList, ChevronRight, Star, ExternalLink, Mail, Copy, GraduationCap, Upload, Download
 } from 'lucide-react';
 
 // The API returns at most 100 rows per page, so walk every page. A cohort or a
@@ -57,6 +58,10 @@ function downloadCsv(filename, columns, rows) {
   URL.revokeObjectURL(url);
 }
 
+function needsLoginSetup(mentor) {
+  return !mentor.isLoginActive || mentor.firstLoginPasswordResetUser === true;
+}
+
 function ExportButton({ onClick }) {
   return <button type="button" onClick={onClick} className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50"><Upload className="h-4 w-4 text-indigo-600" />Export</button>;
 }
@@ -72,6 +77,7 @@ export function CohortDetail() {
   // Search & Filter state for Nominees tab
   const [searchTerm, setSearchTerm] = useState('');
   const [assignmentFilter, setAssignmentFilter] = useState('ALL');
+  const [loginActivationFilter, setLoginActivationFilter] = useState('ALL');
   const [assignmentTraineeSearch, setAssignmentTraineeSearch] = useState('');
   const [assignmentMentorSearch, setAssignmentMentorSearch] = useState('');
   const [assignmentMentorFilter, setAssignmentMentorFilter] = useState('ALL');
@@ -116,6 +122,8 @@ export function CohortDetail() {
   const [expandedMentorId, setExpandedMentorId] = useState(null);
   const [mentorTraineesCache, setMentorTraineesCache] = useState({});
   const [loadingMentorTrainees, setLoadingMentorTrainees] = useState(null);
+  const [selectedMentorIdsForExport, setSelectedMentorIdsForExport] = useState({});
+  const [isExportingCredentials, setIsExportingCredentials] = useState(false);
 
   // Config tab states
   const [selectedTrainingTplId, setSelectedTrainingTplId] = useState('');
@@ -564,8 +572,20 @@ export function CohortDetail() {
       matchesAssign = assigned.length === 0;
     }
 
-    return matchesSearch && matchesAssign;
+    let matchesLoginStatus = true;
+    if (loginActivationFilter === 'NOT_ACTIVATED') {
+      matchesLoginStatus = needsLoginSetup(mentor);
+    } else if (loginActivationFilter === 'ACTIVATED') {
+      matchesLoginStatus = !needsLoginSetup(mentor);
+    }
+
+    return matchesSearch && matchesAssign && matchesLoginStatus;
   });
+
+  const exportableMentors = filteredMentors.filter(needsLoginSetup);
+  const selectedExportIds = exportableMentors
+    .filter(mentor => selectedMentorIdsForExport[mentor.id])
+    .map(mentor => mentor.id);
 
   const assignmentMentors = mentorsData?.items || [];
   const mentorOptionsForAssignment = assignmentMentors.filter((mentor) => {
@@ -590,6 +610,49 @@ export function CohortDetail() {
       showToast(`Exported ${rows.length} row${rows.length === 1 ? '' : 's'} to CSV`);
     } catch {
       showToast('Could not export this cohort data', 'error');
+    }
+  };
+
+  const exportMentorCredentials = async () => {
+    const selectedIds = selectedExportIds;
+    if (selectedIds.length === 0) {
+      showToast('Select at least one mentor to export', 'warning');
+      return;
+    }
+
+    setIsExportingCredentials(true);
+    try {
+      const res = await api.post(`/cohorts/${cohortId}/mentors/export-credentials`, { ids: selectedIds });
+      const mentors = res.data.mentors || [];
+
+      if (mentors.length === 0) {
+        showToast('No mentors with pending login activation selected', 'warning');
+        return;
+      }
+
+      const columns = [
+        ['Mentor Name', (mentor) => mentor.name],
+        ['Email', (mentor) => mentor.email],
+        ['Employee ID', (mentor) => mentor.employeeId],
+        ['Temporary Password', (mentor) => mentor.temporaryPassword],
+      ];
+      downloadCsv(
+        `${cohortSlug}-mentor-credentials-${new Date().toISOString().slice(0, 10)}.csv`,
+        columns,
+        mentors
+      );
+
+      const skipped = selectedIds.length - mentors.length;
+      showToast(
+        `Exported ${mentors.length} of ${selectedIds.length} selected mentor credentials to CSV`,
+        skipped ? 'warning' : 'success'
+      );
+      setSelectedMentorIdsForExport({});
+    } catch (error) {
+      showToast(error.response?.data?.detail || 'Failed to export credentials', 'error');
+    } finally {
+      queryClient.invalidateQueries({ queryKey: ['cohortMentors', cohortId] });
+      setIsExportingCredentials(false);
     }
   };
   const mentorDetailsExportColumns = [
@@ -984,14 +1047,59 @@ export function CohortDetail() {
               <select
                 value={assignmentFilter}
                 onChange={(e) => setAssignmentFilter(e.target.value)}
-                className="w-full md:w-44 px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-xs"
+                className="w-full md:w-auto px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-xs"
               >
                 <option value="ALL">All Mentors</option>
                 <option value="ASSIGNED">With Trainees</option>
                 <option value="UNASSIGNED">No Trainees Yet</option>
               </select>
+              <select
+                value={loginActivationFilter}
+                onChange={(e) => setLoginActivationFilter(e.target.value)}
+                className="w-full md:w-auto px-3 py-2 text-xs font-semibold rounded-xl border border-slate-200 bg-white focus:outline-none focus:ring-2 focus:ring-emerald-500 shadow-xs"
+              >
+                <option value="ALL">All Login Status</option>
+                <option value="NOT_ACTIVATED">Not Activated</option>
+                <option value="ACTIVATED">Activated</option>
+              </select>
             </div>
           </div>
+
+          {exportableMentors.length > 0 && (
+            <div className="p-3.5 bg-amber-50/90 rounded-2xl border border-amber-200/90 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+              <div className="flex items-center gap-3 flex-1">
+                <div>
+                  <label className="flex items-center gap-2 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={selectedExportIds.length === exportableMentors.length}
+                      disabled={isExportingCredentials}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setSelectedMentorIdsForExport(previous => ({
+                          ...previous,
+                          ...Object.fromEntries(exportableMentors.map(mentor => [mentor.id, checked])),
+                        }));
+                      }}
+                      className="h-4 w-4 rounded border-slate-300 text-amber-600 focus:ring-amber-500"
+                    />
+                    <span className="text-xs font-bold text-amber-900">Select All</span>
+                  </label>
+                </div>
+                <span className="text-xs text-amber-800">
+                  {selectedExportIds.length} of {exportableMentors.length} mentors selected for credential export
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={exportMentorCredentials}
+                disabled={isExportingCredentials || selectedExportIds.length === 0}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-amber-700 disabled:opacity-50 disabled:cursor-wait whitespace-nowrap"
+              >
+                <Download className="w-4 h-4" /> {isExportingCredentials ? 'Exporting...' : 'Export Credentials'}
+              </button>
+            </div>
+          )}
 
           {/* Mentors with Trainees Grid */}
           {mentorsLoading ? (
@@ -1045,6 +1153,16 @@ export function CohortDetail() {
                     <div className="grid grid-cols-1 items-center gap-3 lg:grid-cols-[minmax(220px,1.5fr)_minmax(150px,1fr)_minmax(180px,1.2fr)_auto]">
                       <div className="min-w-0">
                         <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                          {needsLoginSetup(mentor) && (
+                            <input
+                              type="checkbox"
+                              checked={!!selectedMentorIdsForExport[mentor.id]}
+                              onChange={(e) => setSelectedMentorIdsForExport(prev => ({ ...prev, [mentor.id]: e.target.checked }))}
+                              className="h-4 w-4 rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
+                              disabled={isExportingCredentials}
+                              aria-label={`Select ${mentor.name} for credential export`}
+                            />
+                          )}
                           <h4 className="font-bold text-sm text-slate-900">{mentor.name}</h4>
                           {mentor.employeeId && <span className="font-mono text-[10px] text-slate-500">{mentor.employeeId}</span>}
                           {isMentorGloballyDeactivated && <Badge variant="danger" size="sm">Globally deactivated</Badge>}
@@ -1277,7 +1395,7 @@ export function CohortDetail() {
                           <section className="grid grid-cols-2 gap-x-6 gap-y-3 border-y border-slate-200 py-3 text-sm xl:grid-cols-5">
                             <div><span className="text-slate-500">Employee ID</span><p className="font-semibold text-slate-800">{mentor.employeeId || 'Not provided'}</p></div>
                             <div><span className="text-slate-500">Email</span><p className="font-semibold text-slate-800">{mentor.email}</p></div>
-                            <div><span className="text-slate-500">Login</span><p className="font-semibold text-slate-800">{!mentor.isLoginActive ? 'Not activated' : isMentorGloballyDeactivated ? 'Deactivated' : mentor.firstLoginPasswordReset ? 'Password setup pending' : 'Active'}</p></div>
+                            <div><span className="text-slate-500">Login</span><p className="font-semibold text-slate-800">{!mentor.isLoginActive ? 'Not activated' : isMentorGloballyDeactivated ? 'Deactivated' : mentor.firstLoginPasswordResetUser ? 'Password setup pending' : 'Active'}</p></div>
                             <div><span className="text-slate-500">Nominated by</span><p className="font-semibold text-slate-800">{mentor.nominatorName || 'Platform Administrator'}</p></div>
                             <div><span className="text-slate-500">Admission date</span><p className="font-semibold text-slate-800">{mentor.createdAt ? new Date(mentor.createdAt).toLocaleDateString() : 'Not provided'}</p></div>
                           </section>
@@ -2443,9 +2561,15 @@ export function CohortDetail() {
         <form
           onSubmit={(e) => {
             e.preventDefault();
-            updateFormMutation.mutate({
-              fields: editableFormFields
-            });
+            const fields = editableFormFields.map(field => field.type === 'select'
+              ? { ...field, options: parseSelectOptions(field.options) }
+              : field
+            );
+            if (fields.some(field => field.type === 'select' && !field.options.length)) {
+              showToast('Enter at least one option for each dropdown', 'warning');
+              return;
+            }
+            updateFormMutation.mutate({ fields });
           }}
           className="space-y-4"
         >
@@ -2514,6 +2638,23 @@ export function CohortDetail() {
                     <Trash2 className="w-4 h-4" />
                   </button>
                 </div>
+
+                {field.type === 'select' && (
+                  <label className="block text-xs font-semibold text-slate-600">
+                    Select options (comma-separated)
+                    <input
+                      type="text"
+                      value={Array.isArray(field.options) ? field.options.join(', ') : field.options || ''}
+                      onChange={(e) => {
+                        const options = e.target.value;
+                        setEditableFormFields(fields => fields.map((item, index) =>
+                          index === idx ? { ...item, options } : item
+                        ));
+                      }}
+                      className="mt-1 w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white"
+                    />
+                  </label>
+                )}
 
                 <div className="flex items-center justify-between text-xs text-slate-500 pl-1">
                   <label className="flex items-center gap-1.5 cursor-pointer">

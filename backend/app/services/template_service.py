@@ -114,6 +114,27 @@ class TemplateService:
         return doc
 
     @staticmethod
+    async def update_feedback_template(db: AsyncIOMotorDatabase, template_id: str, data: FeedbackTemplateCreate) -> dict:
+        try:
+            doc = await db.feedbackTemplates.find_one({"_id": ObjectId(template_id)})
+        except Exception:
+            doc = None
+        if not doc:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Feedback template not found",
+                headers={"code": "NOT_FOUND"}
+            )
+        update_data = data.model_dump()
+        await db.feedbackTemplates.update_one(
+            {"_id": ObjectId(template_id)},
+            {"$set": update_data}
+        )
+        updated = await db.feedbackTemplates.find_one({"_id": ObjectId(template_id)})
+        updated["id"] = str(updated["_id"])
+        return updated
+
+    @staticmethod
     async def delete_feedback_template(db: AsyncIOMotorDatabase, template_id: str) -> bool:
         try:
             result = await db.feedbackTemplates.delete_one({"_id": ObjectId(template_id)})

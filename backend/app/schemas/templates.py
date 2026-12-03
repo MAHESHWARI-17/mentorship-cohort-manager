@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing import List, Optional
 from datetime import datetime
 from enum import Enum
@@ -56,12 +56,37 @@ class FieldType(str, Enum):
     TEXT = "text"
     SELECT = "select"
 
+def normalize_select_options(options) -> list[str]:
+    if isinstance(options, str):
+        options = [options]
+    if not isinstance(options, list):
+        return []
+    return list(dict.fromkeys(
+        option.strip()
+        for value in options if isinstance(value, str)
+        for option in value.split(",") if option.strip()
+    ))
+
+
+def normalize_feedback_fields(fields: list[dict]) -> list[dict]:
+    return [
+        {**field, "options": normalize_select_options(field.get("options"))}
+        if field.get("type") == FieldType.SELECT else field
+        for field in fields
+    ]
+
+
 class FeedbackField(BaseModel):
     key: str
     label: str
     type: FieldType
     options: List[str] = []
     required: bool = True
+
+    @field_validator("options", mode="before")
+    @classmethod
+    def normalize_options(cls, value):
+        return normalize_select_options(value)
 
 class FeedbackTemplateCreate(BaseModel):
     name: str
