@@ -41,7 +41,9 @@ export function Login() {
         routeToPasswordSetup(email, password);
         return;
       }
-      const detail = err.response?.data?.detail || 'Invalid email or password';
+      const detail = !err.response
+        ? 'Unable to reach the server. Check that the backend and MongoDB are running, then try again.'
+        : err.response.data?.detail || 'Sign-in failed. Please try again.';
       showToast(detail, 'error');
     } finally {
       setIsSubmitting(false);

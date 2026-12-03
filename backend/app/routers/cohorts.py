@@ -10,6 +10,7 @@ from app.schemas.cohorts import (
     CohortResponse, ExtendTimelineRequest, UpdatePlanRequest, UpdateFeedbackFormRequest
 )
 from app.schemas.common import PaginatedResponse
+from app.schemas.templates import normalize_feedback_fields
 
 router = APIRouter(prefix="/cohorts", tags=["Cohorts"])
 
@@ -147,7 +148,15 @@ async def get_cohort_feedback_form(
             detail="No feedback form configured for this cohort",
             headers={"code": "FORM_NOT_CONFIGURED"}
         )
-    form = await db.cohortFeedbackForms.find_one({"_id": ObjectId(cohort["feedbackFormId"])})
+    try:
+        form_id = ObjectId(cohort["feedbackFormId"])
+    except Exception:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Configured feedback form ID is invalid",
+            headers={"code": "INVALID_FORM_ID"}
+        )
+    form = await db.cohortFeedbackForms.find_one({"_id": form_id})
     if not form:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

@@ -75,6 +75,22 @@ The other seeded mentor accounts also use `Mentor@123`; their emails are listed 
 
 The dedicated demo nominator helper is `backend/create_demo_nominator.py`; its usage is described in [DOCKER.md](DOCKER.md).
 
+### Seed only an admin account
+
+To create or reset one admin login without deleting or changing cohorts, mentors, trainees, templates, or other collections, run the admin-only backend seed utility. It requires an email and a strong password; the password is hashed before it is stored. Re-running the command updates the matching admin account. If the email already belongs to a non-admin account, the command stops without changing it.
+
+```powershell
+cd backend
+$env:MONGODB_URL = "mongodb://localhost:27017/"
+$env:DATABASE_NAME = "cohort_manager"
+$env:ADMIN_EMAIL = "admin@your-company.com"
+$env:ADMIN_PASSWORD = "Choose-A-Strong-Password1!"
+$env:ADMIN_NAME = "Platform Administrator"
+python seed_admin.py
+```
+
+For MongoDB Atlas, set `MONGODB_URL` to the Atlas connection string in the backend terminal. Keep the URI and password out of source files and version control. This command is separate from `backend/seed.py`, which clears and recreates demo collections.
+
 ## Mentor leadership evaluation
 
 Mentors can submit or update a leadership evaluation for their assigned trainee. Admins can review the scores, attendance, written strengths and growth areas, and recommendation in the cohort's **Leadership** section. The evaluation is unique per trainee and cohort and uses five competencies, six leadership behaviors, and attendance from completed sessions.

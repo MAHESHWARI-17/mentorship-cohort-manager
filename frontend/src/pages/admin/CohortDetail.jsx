@@ -253,7 +253,11 @@ export function CohortDetail() {
     enabled: !!cohort?.trainingPlanId,
   });
 
-  const { data: activeForm } = useQuery({
+  const {
+    data: activeForm,
+    isLoading: activeFormLoading,
+    isError: activeFormError,
+  } = useQuery({
     queryKey: ['cohortForm', cohortId, cohort?.feedbackFormId],
     queryFn: async () => {
       if (!cohort?.feedbackFormId) return null;
@@ -957,8 +961,16 @@ export function CohortDetail() {
                     Applied Feedback Form
                   </CardTitle>
                   <div className="flex items-center gap-2">
-                    <Badge variant={activeForm ? 'active' : 'draft'}>
-                      {activeForm ? `${activeForm.fields?.length || 0} Questions` : 'Not Set'}
+                    <Badge
+                      variant={activeForm || cohort?.feedbackFormId ? 'active' : 'draft'}
+                    >
+                      {activeForm
+                        ? `${activeForm.fields?.length || 0} Questions`
+                        : cohortLoading || activeFormLoading
+                          ? 'Loading…'
+                          : cohort?.feedbackFormId
+                            ? 'Applied'
+                            : 'Not Set'}
                     </Badge>
                     {activeForm && (
                       <button
@@ -989,6 +1001,14 @@ export function CohortDetail() {
                       ))}
                     </div>
                   </div>
+                ) : cohortLoading || activeFormLoading ? (
+                  <p className="text-xs text-slate-400 italic">Loading the applied feedback form…</p>
+                ) : cohort?.feedbackFormId ? (
+                  <p className="text-xs text-amber-700 italic">
+                    {activeFormError
+                      ? 'This feedback form is applied, but its details could not be loaded. Refresh the page or check the cohort feedback form endpoint.'
+                      : 'A feedback form is applied to this cohort, but no form details were returned.'}
+                  </p>
                 ) : (
                   <p className="text-xs text-slate-400 italic">
                     No feedback form applied yet. Go to the Cohort Config tab to select and apply a feedback form.

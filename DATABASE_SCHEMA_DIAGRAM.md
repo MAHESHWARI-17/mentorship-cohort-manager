@@ -12,6 +12,10 @@ erDiagram
         string role
         boolean isActive
         boolean firstLoginPasswordReset
+        string employeeId "optional for admins"
+        date createdAt
+        date updatedAt
+        date lastLoginAt
     }
 
     PERSON_IDENTITY_CLAIMS {
@@ -92,6 +96,7 @@ erDiagram
         ObjectId _id PK
         string name
         array fields
+        date createdAt
     }
 
     COHORT_FEEDBACK_FORMS {
@@ -99,6 +104,7 @@ erDiagram
         ObjectId_string cohortId FK
         string name
         array fields
+        date createdAt
     }
 
     PROGRESS {

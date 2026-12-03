@@ -31,6 +31,8 @@ Login identities for administrators, mentors, and nominators.
 }
 ```
 
+Admin accounts do not require an employee ID; the seven-digit ID and `@mphasis.com` rules apply to nominator, mentor, and trainee person records. Admin email is unique in `users`. `backend/seed_admin.py` safely creates or updates one admin account using `ADMIN_EMAIL`, `ADMIN_PASSWORD`, and optional `ADMIN_NAME`; it hashes the password and only modifies that account. It never clears collections or seeds demo people or cohorts. See the README for the command.
+
 ### `personIdentityClaims`
 
 One document per normalized email or employee ID. The unique `claim` index prevents simultaneous creation of the same identity in different person collections.
@@ -152,12 +154,27 @@ TalentNext assignments configured on a reusable template are copied into the coh
 
 ### `feedbackTemplates` and `cohortFeedbackForms`
 
-Reusable feedback templates and their cohort-specific copies.
+`feedbackTemplates` are reusable templates. When a template is applied during cohort creation or configuration, its fields are copied into `cohortFeedbackForms`; each cohort copy can be edited independently. `cohorts.feedbackFormId` stores the string form of the copy's `_id`.
 
 ```js
+// feedbackTemplates
 {
   _id: ObjectId,
-  cohortId: ObjectId | String?,   // present on cohort form copies
+  name: String,
+  fields: [{
+    key: String,
+    label: String,
+    type: "rating" | "text" | "select",
+    options: [String]?,
+    required: Boolean
+  }],
+  createdAt: Date
+}
+
+// cohortFeedbackForms
+{
+  _id: ObjectId,
+  cohortId: ObjectId | String,
   name: String,
   fields: [{
     key: String,
@@ -169,6 +186,8 @@ Reusable feedback templates and their cohort-specific copies.
   createdAt: Date
 }
 ```
+
+The cohort feedback-form endpoint reads the copied document referenced by `cohorts.feedbackFormId` and normalizes select options before returning the form.
 
 ### `progress`
 
