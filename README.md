@@ -22,7 +22,7 @@ Person records (nominators, mentors, and trainees) require a globally unique **s
 
 Prerequisites: Python 3.10+, Node.js 18+, npm, and a reachable MongoDB instance.
 
-1. Configure the backend environment using `backend/.env.example` (if present) or the settings documented in `backend/app/core/config.py`. Set the MongoDB connection string, database name, and a private JWT secret. Do not commit real credentials.
+1. Copy `backend/.env.example` to `backend/.env` and set the MongoDB connection string, database name, a private JWT secret, and admin credentials. `.env` is ignored by Git; never commit real credentials.
 2. Install and start the backend:
 
    ```powershell
@@ -81,15 +81,12 @@ To create or reset one admin login without deleting or changing cohorts, mentors
 
 ```powershell
 cd backend
-$env:MONGODB_URL = "mongodb://localhost:27017/"
-$env:DATABASE_NAME = "cohort_manager"
-$env:ADMIN_EMAIL = "admin@your-company.com"
-$env:ADMIN_PASSWORD = "Choose-A-Strong-Password1!"
-$env:ADMIN_NAME = "Platform Administrator"
+Copy-Item .env.example .env
+# Edit .env and set ADMIN_EMAIL, ADMIN_PASSWORD, and ADMIN_NAME.
 python seed_admin.py
 ```
 
-For MongoDB Atlas, set `MONGODB_URL` to the Atlas connection string in the backend terminal. Keep the URI and password out of source files and version control. This command is separate from `backend/seed.py`, which clears and recreates demo collections.
+The backend loads `backend/.env` automatically; process environment variables override values in that file. For MongoDB Atlas, set `MONGODB_URL` to the Atlas connection string. Keep the URI and password out of source files and version control. This command is separate from `backend/seed.py`, which clears and recreates demo collections.
 
 ## Mentor leadership evaluation
 

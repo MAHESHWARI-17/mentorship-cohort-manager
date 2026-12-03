@@ -1,11 +1,11 @@
 """Create or update one administrator account without touching other data.
 
-Set ADMIN_EMAIL and ADMIN_PASSWORD before running ``python seed_admin.py``.
+Set ADMIN_EMAIL and ADMIN_PASSWORD in ``backend/.env`` or the process environment
+before running ``python seed_admin.py``.
 This utility only writes the matching admin document in the users collection;
 it does not clear collections or create demo mentors, nominators, or cohorts.
 """
 import asyncio
-import os
 import re
 from datetime import datetime, timezone
 
@@ -16,12 +16,12 @@ from app.core.security import get_password_hash, validate_password_strength
 
 
 def get_admin_credentials() -> tuple[str, str, str]:
-    email = os.getenv("ADMIN_EMAIL", "").strip().lower()
-    password = os.getenv("ADMIN_PASSWORD", "")
-    name = os.getenv("ADMIN_NAME", "Platform Administrator").strip()
+    email = (settings.ADMIN_EMAIL or "").strip().lower()
+    password = settings.ADMIN_PASSWORD or ""
+    name = settings.ADMIN_NAME.strip()
 
     if not email or not password:
-        raise ValueError("Set ADMIN_EMAIL and ADMIN_PASSWORD in the environment.")
+        raise ValueError("Set ADMIN_EMAIL and ADMIN_PASSWORD in backend/.env or the process environment.")
     if not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email):
         raise ValueError("ADMIN_EMAIL must be a valid email address.")
     if not name:
