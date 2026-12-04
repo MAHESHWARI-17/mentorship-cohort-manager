@@ -14,6 +14,13 @@ import '../../styles/BatchManagement.css';
 
 const MISSING_LOCATION = '__missing_location__';
 
+// Helper function to check if a session is future and scheduled
+const isFutureScheduledSession = (session) => {
+  if (session.status !== 'scheduled') return false;
+  const sessionDate = new Date(session.sessionDate);
+  return sessionDate > new Date();
+};
+
 // Table columns shared by both "choose trainees" pickers
 const pickerColumns = [
   { key: 'name', header: 'Trainee', render: (trainee) => <PersonCell primary={trainee.name} secondary={trainee.email} /> },
